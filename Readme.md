@@ -381,6 +381,16 @@ Software and Hastlayer use a 95-bit fixed-point base conversion and at most 64 r
 of a rounded posit. The [certificate](.scratch/posit-2022-compliance/issues/20-exp.md#comments) includes
 the conversion and product errors. `PositExpCalculator` reads the raw input in cell 0 and writes cell 1.
 
+## Binary logarithm (2022 standard)
+
+`Log2(x)` on `Posit8E2`, `Posit16E2`, `Posit32E2` and `Posit32` returns NaR for NaR, zero or negative inputs.
+For positive inputs it rounds the binary logarithm once (sections 4.1 and 5.5). One gives zero. Powers of two
+give their exact exponent before rounding: in posit8, the exponents -18 and 18 tie and round to -16 and 16.
+
+Software and Hastlayer extract 63 fraction bits by normalized integer squaring, keeping the exponent separate
+until subtraction near one. The [rounding certificate](.scratch/posit-2022-compliance/issues/24-log2.md#comments)
+covers every supported significand. The SDK's `PositLog2Calculator` reads raw bits from cell 0 and writes cell 1.
+
 ## Decimal input (2022 standard)
 
 `Posit8E2`, `Posit16E2`, `Posit32E2` (instance `Parse` and `TryParse`) and `Posit32` (static methods) accept

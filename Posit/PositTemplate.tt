@@ -1220,6 +1220,8 @@ if (maximumExponentSize > 0)
 
 <#= GenerateExpMember(positStructName, underlyingStructName, positSize) #>
 
+<#= GenerateLog2Member(positStructName, underlyingStructName, positSize) #>
+
 <# } #>
         #region Fused operations
 
@@ -1978,6 +1980,8 @@ namespace Lombiq.Arithmetics
 <#= GenerateExp2Minus1Member("Posit32", "uint", 32) #>
 
 <#= GenerateExpMember("Posit32", "uint", 32) #>
+
+<#= GenerateLog2Member("Posit32", "uint", 32) #>
 
 <#= GenerateFmmMember("Posit32", "uint", 32) #>
 
@@ -3174,6 +3178,49 @@ string GenerateExpMember(string type, string storage, int size)
     });
     code.AppendLine();
     code.AppendLine("            return new " + type + "((" + storage + ")magnitude, fromBitMask: true);");
+    code.Append("        }");
+    return code.ToString();
+}
+
+string GenerateLog2Member(string type, string storage, int size)
+{
+    var word = new E2Word(size, 64);
+    var code = new StringBuilder();
+    code.AppendLine("        /// <summary>Returns the binary logarithm rounded once, or NaR for NaR and nonpositive inputs.</summary>");
+    code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+    code.AppendLine("        public static " + type + " Log2(" + type + " number)");
+    code.AppendLine("        {");
+    code.AppendLine("            ulong input = number.PositBits;");
+    code.AppendLine("            if (input == 0 || input >= SignBitMask) return new " + type + "(NaRBitMask, fromBitMask: true);");
+    code.AppendLine("            if (input == FirstRegimeBitBitMask) return new " + type + "(EmptyBitMask, fromBitMask: true);");
+    code.AppendLine();
+    code.AppendLine("            const ulong topBit = 1UL << 63;");
+    AppendE2OperandDecoding(code, word, "input");
+    code.AppendLine("            var fraction = PositHelper.Log2Fraction(inputSignificand << " + FormatInvariant(65 - size) + ");");
+    code.AppendLine("            var negative = inputScale < 0;");
+    code.AppendLine("            // Subtract before dropping low bits near one. Q57 holds both 120 and the finest U1.");
+    code.AppendLine("            var whole = negative ? -inputScale : inputScale;");
+    code.AppendLine("            if (negative && fraction != 0)");
+    code.AppendLine("            {");
+    code.AppendLine("                whole--;");
+    code.AppendLine("                fraction = topBit - fraction;");
+    code.AppendLine("            }");
+    code.AppendLine();
+    code.AppendLine("            var result = ((ulong)whole << 57) | (fraction >> 6);");
+    code.AppendLine("            var scale = 6;");
+    code.AppendLine("            while (result < topBit)");
+    code.AppendLine("            {");
+    code.AppendLine("                result <<= 1;");
+    code.AppendLine("                scale--;");
+    code.AppendLine("            }");
+    code.AppendLine();
+    AppendE2Rounding(code, word, "result", false, "fraction != 0", new[]
+    {
+        "Only powers of two have rational logarithms. Keep exact ties (posit8 exponents +/-18)."
+    });
+    code.AppendLine();
+    code.AppendLine("            var resultBits = (" + storage + ")magnitude;");
+    code.AppendLine("            return new " + type + "(negative ? GetTwosComplement(resultBits) : resultBits, fromBitMask: true);");
     code.Append("        }");
     return code.ToString();
 }

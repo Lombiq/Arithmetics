@@ -101,9 +101,9 @@ and `Exp2Fraction`; a static trace of the emitted branches and assignments recov
 in each kernel. Both conversion limbs and the correction are present. The 32-bit processes match after
 normalizing type and local names. All existing approvals are unchanged.
 
-With SDK 10.0.405 two forced T4 passes matched on all 34 outputs. SDK Debug rebuild and NuGet Release
-build passed with analyzers and zero warnings; Arithmetics 505/505, VHDL 119/119 and NuGetTest Debug
-1/1 passed. See the [coverage matrix](../coverage-matrix.md).
+After integrating ticket 24 on SDK 10.0.405, two forced T4 passes matched on all 34 outputs. SDK Debug
+rebuild and NuGet Release build passed with analyzers and zero warnings; Arithmetics 517/517, VHDL
+123/123 and NuGetTest Debug 1/1 passed. See the [coverage matrix](../coverage-matrix.md).
 
 **Deferred to ticket 56:** FPGA synthesis, latency and resource measurements, numerical HDL simulation
 and device execution against the independent vectors. CPU and static VHDL checks do not establish these.
