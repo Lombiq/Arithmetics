@@ -1489,6 +1489,91 @@ namespace Lombiq.Arithmetics
             return new Posit8E2((byte)(word >> ((input.PositBits & 7) << 3)), fromBitMask: true);
         }
 
+        /// <summary>Returns 2 raised to the input minus one, rounded once per Posit Standard (2022), sections 4.1 and 5.5.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Posit8E2 Exp2Minus1(Posit8E2 number)
+        {
+            if ((number.PositBits & (SignBitMask - 1)) == 0) return number;
+
+            const ulong topBit = 1UL << 63;
+            var negative = (number.PositBits & SignBitMask) != EmptyBitMask;
+            ulong input = negative ? GetTwosComplement(number.PositBits) : number.PositBits;
+            var inputAligned = input << 57;
+            var inputRegimeIsPositive = inputAligned >= topBit;
+            var inputRunProbe = inputRegimeIsPositive ? ~inputAligned : inputAligned;
+            var inputRunLength = 0;
+            while (inputRunProbe < topBit)
+            {
+                inputRunProbe <<= 1;
+                inputRunLength++;
+            }
+
+            var inputRest = inputAligned << (inputRunLength + 1);
+            var inputScale = ((inputRegimeIsPositive ? inputRunLength - 1 : -inputRunLength) << 2) +
+                (int)(inputRest >> 62);
+            var inputSignificand = (1UL << 6) | ((inputRest << 2) >> 58);
+
+            if (inputScale >= 7)
+            {
+                return new Posit8E2(negative ? GetTwosComplement(FirstRegimeBitBitMask) : (byte)(SignBitMask - 1), fromBitMask: true);
+            }
+
+            // Split |x| into whole + fraction. Below one, retain the input scale outside the series.
+            var fraction = inputSignificand << 24;
+            var whole = 0;
+            var shift = -inputScale;
+            if (inputScale >= 0)
+            {
+                fraction <<= inputScale;
+                whole = (int)(fraction >> 30);
+                fraction &= (1UL << 30) - 1;
+                shift = 0;
+            }
+
+            var delta = PositHelper.Exp2Minus1Fraction(fraction, shift > 63 ? 63 : shift, negative);
+            // At whole a >= 1, factor 2^a out for positive x only. The common term is 1 - 2^-a.
+            // Keep at least one unit of subtraction even beyond bit 63 to approach ties from below.
+            var scale = negative ? -shift : whole - shift;
+            var distance = whole > 63 ? 63 : whole;
+            var unit = 1UL << (63 - distance);
+            var result = (topBit - unit) + (negative ? delta >> distance : delta);
+            if (result < topBit)
+            {
+                result <<= 1;
+                scale--;
+            }
+
+            ulong magnitude;
+            if (scale >= 24)
+            {
+                magnitude = SignBitMask - 1;
+            }
+            else if (scale < -24)
+            {
+                magnitude = 1;
+            }
+            else
+            {
+                // Nonintegral inputs cannot tie. Ticket 19 certifies the decision after subtraction.
+                var regimeK = scale >> 2;
+                var regime = regimeK >= 0 ? ~(ulong.MaxValue >> (regimeK + 1)) : topBit >> -regimeK;
+                var regimeLength = regimeK >= 0 ? regimeK + 2 : 1 - regimeK;
+                var exponentAndFraction = ((ulong)(scale & 3) << 62) |
+                    (((result) & (topBit - 1)) >> 1);
+                var encoding = regime | (exponentAndFraction >> regimeLength);
+                magnitude = encoding >> 57;
+                if ((encoding & (1UL << 56)) != 0 &&
+                    (fraction != 0 || (encoding & ((1UL << 56) - 1)) != 0 ||
+                    (magnitude & 1) != 0))
+                {
+                    magnitude++;
+                }
+            }
+
+            var resultBits = (byte)magnitude;
+            return new Posit8E2(negative ? GetTwosComplement(resultBits) : resultBits, fromBitMask: true);
+        }
+
         #region Fused operations
 
         /// <summary>Returns the exact product of three factors rounded once (Posit Standard 2022, section 5.7).</summary>

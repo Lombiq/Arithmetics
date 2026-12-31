@@ -1211,6 +1211,10 @@ if (maximumExponentSize > 0)
 <#= GenerateExp2Member(positStructName, underlyingStructName, positSize) #>
 
 <# } #>
+<# if (maximumExponentSize == 2) { #>
+<#= GenerateExp2Minus1Member(positStructName, underlyingStructName, positSize) #>
+
+<# } #>
         #region Fused operations
 
 <# if (maximumExponentSize == 2) { #>
@@ -1959,6 +1963,8 @@ namespace Lombiq.Arithmetics
 <#= GenerateDecimalMembers("Posit32", "uint", 32, true) #>
 
 <#= GenerateExp2Member("Posit32", "uint", 32) #>
+
+<#= GenerateExp2Minus1Member("Posit32", "uint", 32) #>
 
 <#= GenerateFmmMember("Posit32", "uint", 32) #>
 
@@ -2916,6 +2922,61 @@ string GenerateExp2Member(string type, string storage, int size)
     });
     code.AppendLine();
     code.AppendLine("            return new " + type + "((" + storage + ")magnitude, fromBitMask: true);");
+    code.Append("        }");
+    return code.ToString();
+}
+
+string GenerateExp2Minus1Member(string type, string storage, int size)
+{
+    var word = new E2Word(size, 64);
+    var code = new StringBuilder();
+    code.AppendLine("        /// <summary>Returns 2 raised to the input minus one, rounded once per Posit Standard (2022), sections 4.1 and 5.5.</summary>");
+    code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+    code.AppendLine("        public static " + type + " Exp2Minus1(" + type + " number)");
+    code.AppendLine("        {");
+    code.AppendLine("            if ((number.PositBits & (SignBitMask - 1)) == 0) return number;");
+    code.AppendLine();
+    code.AppendLine("            const ulong topBit = 1UL << 63;");
+    code.AppendLine("            var negative = (number.PositBits & SignBitMask) != EmptyBitMask;");
+    code.AppendLine("            ulong input = negative ? GetTwosComplement(number.PositBits) : number.PositBits;");
+    AppendE2OperandDecoding(code, word, "input");
+    code.AppendLine("            if (inputScale >= 7)");
+    code.AppendLine("            {");
+    code.AppendLine("                return new " + type + "(negative ? GetTwosComplement(FirstRegimeBitBitMask) : (" + storage + ")(SignBitMask - 1), fromBitMask: true);");
+    code.AppendLine("            }");
+    code.AppendLine();
+    code.AppendLine("            // Split |x| into whole + fraction. Below one, retain the input scale outside the series.");
+    code.AppendLine("            var fraction = inputSignificand" + (size == 32 ? "" : " << " + FormatInvariant(32 - size)) + ";");
+    code.AppendLine("            var whole = 0;");
+    code.AppendLine("            var shift = -inputScale;");
+    code.AppendLine("            if (inputScale >= 0)");
+    code.AppendLine("            {");
+    code.AppendLine("                fraction <<= inputScale;");
+    code.AppendLine("                whole = (int)(fraction >> 30);");
+    code.AppendLine("                fraction &= (1UL << 30) - 1;");
+    code.AppendLine("                shift = 0;");
+    code.AppendLine("            }");
+    code.AppendLine();
+    code.AppendLine("            var delta = PositHelper.Exp2Minus1Fraction(fraction, shift > 63 ? 63 : shift, negative);");
+    code.AppendLine("            // At whole a >= 1, factor 2^a out for positive x only. The common term is 1 - 2^-a.");
+    code.AppendLine("            // Keep at least one unit of subtraction even beyond bit 63 to approach ties from below.");
+    code.AppendLine("            var scale = negative ? -shift : whole - shift;");
+    code.AppendLine("            var distance = whole > 63 ? 63 : whole;");
+    code.AppendLine("            var unit = 1UL << (63 - distance);");
+    code.AppendLine("            var result = (topBit - unit) + (negative ? delta >> distance : delta);");
+    code.AppendLine("            if (result < topBit)");
+    code.AppendLine("            {");
+    code.AppendLine("                result <<= 1;");
+    code.AppendLine("                scale--;");
+    code.AppendLine("            }");
+    code.AppendLine();
+    AppendE2Rounding(code, word, "result", true, "fraction != 0", new[]
+    {
+        "Nonintegral inputs cannot tie. Ticket 19 certifies the decision after subtraction."
+    });
+    code.AppendLine();
+    code.AppendLine("            var resultBits = (" + storage + ")magnitude;");
+    code.AppendLine("            return new " + type + "(negative ? GetTwosComplement(resultBits) : resultBits, fromBitMask: true);");
     code.Append("        }");
     return code.ToString();
 }
