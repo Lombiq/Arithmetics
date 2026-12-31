@@ -941,6 +941,85 @@ namespace Lombiq.Arithmetics
             return new Posit32E2((uint)magnitude, fromBitMask: true);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Posit32E2 RSqrt(Posit32E2 number)
+        {
+            if (number.PositBits == EmptyBitMask || (number.PositBits & SignBitMask) != EmptyBitMask)
+            {
+                return new Posit32E2(NaRBitMask, fromBitMask: true);
+            }
+
+            const ulong topBit = 1UL << 63;
+            ulong input = number.PositBits;
+            var inputAligned = input << 33;
+            var inputRegimeIsPositive = inputAligned >= topBit;
+            var inputRunProbe = inputRegimeIsPositive ? ~inputAligned : inputAligned;
+            var inputRunLength = 0;
+            while (inputRunProbe < topBit)
+            {
+                inputRunProbe <<= 1;
+                inputRunLength++;
+            }
+
+            var inputRest = inputAligned << (inputRunLength + 1);
+            var inputScale = ((inputRegimeIsPositive ? inputRunLength - 1 : -inputRunLength) << 2) +
+                (int)(inputRest >> 62);
+            var inputSignificand = (1UL << 30) | ((inputRest << 2) >> 34);
+
+            // Normalize 1/x as 2^(2 * scale) times numerator / inputSignificand in [1, 4).
+            var scale = -inputScale >> 1;
+            var numerator = 1UL << (30 + (inputScale & 1));
+            if (numerator < inputSignificand)
+            {
+                numerator <<= 2;
+                scale--;
+            }
+
+            // Scale both the remainder and trial by the denominator. The first shift restores the full numerator.
+            var remainder = numerator >> 2;
+            ulong scaledRoot = 0;
+            ulong root = 0;
+            for (var i = 0; i < 29; i++)
+            {
+                remainder <<= 2;
+                scaledRoot <<= 1;
+                root <<= 1;
+                var trial = (scaledRoot << 1) + inputSignificand;
+                if (remainder >= trial)
+                {
+                    remainder -= trial;
+                    scaledRoot += inputSignificand;
+                    root++;
+                }
+            }
+
+            ulong magnitude;
+            if (scale >= 120)
+            {
+                magnitude = SignBitMask - 1;
+            }
+            else
+            {
+                // The root includes the hidden bit, up to Size - 5 fraction bits and the U1 bit (section 4.1).
+                // The exact scaled remainder retains every discarded bit of the reciprocal root.
+                var regimeK = scale >> 2;
+                var regime = regimeK >= 0 ? ~(ulong.MaxValue >> (regimeK + 1)) : topBit >> -regimeK;
+                var regimeLength = regimeK >= 0 ? regimeK + 2 : 1 - regimeK;
+                var exponentAndFraction = ((ulong)(scale & 3) << 62) |
+                    (((root << 35) & (topBit - 1)) >> 1);
+                var encoding = regime | (exponentAndFraction >> regimeLength);
+                magnitude = encoding >> 33;
+                if ((encoding & (1UL << 32)) != 0 &&
+                    (remainder != 0 || (encoding & ((1UL << 32) - 1)) != 0 ||
+                    (magnitude & 1) != 0))
+                {
+                    magnitude++;
+                }
+            }
+
+            return new Posit32E2((uint)magnitude, fromBitMask: true);
+        }
+
         #endregion
 
         #region Fused operations
