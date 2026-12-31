@@ -27,6 +27,7 @@ The T4 templates are the source of truth for these generated files:
 
 - `Posit\PositTemplate.tt` generates the `Posit8E*`, `Posit16E*`, and `Posit32E*` types.
 - The same template generates `Posit\Posit32.Generated.cs`, a partial `Posit32` containing members shared with generated posit types.
+- For decimal parsing it generates the string and buffer adapters and E2 rounding; `Posit\PositDecimal.cs` is the hand-maintained shared digit kernel.
 - `Posit\PositHelper.tt` generates the integer helper overloads in `Posit\PositHelper.cs`.
 - `Lombiq.Arithmetics.Tests\PositTests\FixedSizePositTests.tt` generates the corresponding `Posit*E*Tests.cs` files.
 
@@ -260,6 +261,33 @@ inputs at or below -24 give minPos, and inputs at or above 24 give maxPos. Softw
 packed lookup table. Independent tests certify every entry using exact integer powers or outward-rounded dyadic
 square-root bounds. See the [certificate and table provenance](.scratch/posit-2022-compliance/issues/17-certified-exp2-posit8.md#comments).
 This API currently covers only `Posit8E2`.
+
+## Decimal input (2022 standard)
+
+`Posit8E2`, `Posit16E2`, `Posit32E2` (instance `Parse` and `TryParse`) and `Posit32` (static methods) accept
+at most 128 characters. Use the literal `NaR` or an ASCII decimal matching
+`[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?` in full. For example, `.125`, `125.e-3` and `+1.25E-1`
+are equivalent. The limit includes signs and punctuation and easily fits section 6.3's 2/5/10 significant digits
+in scientific notation. Signed zero becomes zero. Exponents can use the entire remaining capacity; finite overflow
+and nonzero underflow give signed maxPos and minPos, not NaR or zero.
+
+Unlike the old `double` adapters, both methods default to invariant syntax. Remove grouping and whitespace,
+use `NaR` rather than IEEE tokens, and use the E2 `Parse(string, IFormatProvider)` overload for localized decimal
+separators and signs (null provider selects the current culture). `Parse` throws `ArgumentNullException` for
+null, `OverflowException` for overlength input and `FormatException` for malformed text. `TryParse` returns
+false and zero for each of these. Non-E2 types retain their previous parsing behavior.
+
+For hardware, each type exposes static `ParseDecimal(uint[] characters, int length, out int status)`. Supply
+`PositDecimal.Capacity` (128) cells with one invariant ASCII code per cell; only the first `length` count.
+Check `status`: `PositDecimal.Success` (0) includes NaR and zero; `Malformed` (1) includes empty input;
+`CapacityExceeded` (2) means a negative length or one exceeding the buffer or 128. Errors return zero bits.
+The SDK's `PositDecimalParsingCalculator` uses cell 0 for length, 1-128 for input, 129 for bits and 130 for status.
+
+The shared `PositDecimal` kernel validates every character and converts the exact decimal directly. It halves
+the magnitude in decimal until it is below one, then doubles the remainder to extract binary digits. It retains
+32 significant bits with the remaining nonzero tail folded into the last bit. This exceeds the 29 bits needed
+even for the posit32 appended-one boundary. `PositTemplate.tt` applies the common section 4.1 rounding once,
+choosing an even encoding at a tie. No `double` intermediate can erase a digit that decides rounding.
 
 ## Contributing and support
 

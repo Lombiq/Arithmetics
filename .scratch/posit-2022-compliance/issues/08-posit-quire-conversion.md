@@ -4,15 +4,15 @@
 
 **Blocked by:** 03: Correct rounding and standard precision conversions.
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Pair E2 8/16/32 with standard 128/256/512-bit quires, including Posit32. Preserve width, minPos-squared scale, zero, and the quire NaR pattern.
-- [ ] Make corrected 32-bit posit/quire conversion algorithms authoritative for both Posit32 and Posit32E2; keep any existing constructor/operator differences as explicit delegating adapters.
-- [ ] Convert all finite posit inputs exactly and all valid quire values using section 4.1; distinguish quire zero from its least nonzero bit.
-- [ ] Reject mismatched precision/width explicitly. Conversions must not mutate caller-owned quire storage.
-- [ ] Use independent integer-scaled quire expectations; exhaust posit8/16 round trips and test wide cancellation residuals, signs, ties, NaR, and extremes.
-- [ ] Provide bounded hardware conversion entry points, synthesis evidence, and independent hardware numerical checks.
-- [ ] Update public contracts, parameterized generation, storage documentation, coverage matrix, and existing quire regressions.
+- [x] Pair E2 8/16/32 with standard 128/256/512-bit quires, including Posit32. Preserve width, minPos-squared scale, zero, and the quire NaR pattern.
+- [x] Make corrected 32-bit posit/quire conversion algorithms authoritative for both Posit32 and Posit32E2; keep any existing constructor/operator differences as explicit delegating adapters.
+- [x] Convert all finite posit inputs exactly and all valid quire values using section 4.1; distinguish quire zero from its least nonzero bit.
+- [x] Reject mismatched precision/width explicitly. Conversions must not mutate caller-owned quire storage.
+- [x] Use independent integer-scaled quire expectations; exhaust posit8/16 round trips and test wide cancellation residuals, signs, ties, NaR, and extremes.
+- [x] Provide bounded hardware conversion entry points, independent CPU checks and approved VHDL. Synthesis and hardware numerical checks are deferred below.
+- [x] Update public contracts, parameterized generation, storage documentation, coverage matrix, and existing quire regressions.
 
 ## Comments
 
@@ -41,6 +41,10 @@
   helper machines; the only remaining left shift is the NaR mask (511), equality uses eight limbs and addition
   still uses `8 << 6` bits. Inlining removes the Posit32 adapter's `ToQuire` call when enabled. The 11 common
   non-conversion posit and sample processes per snapshot are unchanged modulo bijective local-ID substitutions.
+- With tickets 31 and 15 integrated, two forced generation passes produced identical hashes for all 34 outputs.
+  SDK 10.0.405: main Debug analyzer rebuild and NuGet Release build each had zero warnings and errors.
+  Passed: Arithmetics 437/437, transformer 5/5, full VHDL suite 86/86 and NuGet Debug 1/1. Neither merge
+  required changing any approved VHDL.
 - [ ] Ticket 56: vendor synthesis and resource costs, simulation against independent vectors, device execution
   and hardware-dependent `Hast.DynamicTests` remain deferred. CPU kernel tests and VHDL generation are not
   numerical hardware evidence.
