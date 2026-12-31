@@ -200,13 +200,17 @@ output fraction bits and the appended-one boundary bit. The shared E2 rounder us
 nonzero remainder as sticky information, so an exact boundary is distinguished from a root just above it.
 Reciprocal square root and hypot require their own single rounding; do not compose them from rounded `Sqrt` results.
 
-## Posit8 binary exponential (2022 standard)
+## Binary exponential (2022 standard)
 
-`Posit8E2.Exp2(x)` returns 2 raised to x, rounded once under sections 4.1 and 5.5. NaR propagates, zero gives one,
-inputs at or below -24 give minPos, and inputs at or above 24 give maxPos. Software and Hastlayer use the same
-packed lookup table. Independent tests certify every entry using exact integer powers or outward-rounded dyadic
-square-root bounds. See the [certificate and table provenance](.scratch/posit-2022-compliance/issues/17-certified-exp2-posit8.md#comments).
-This API currently covers only `Posit8E2`.
+`Exp2(x)` on `Posit8E2`, `Posit16E2`, `Posit32E2` and `Posit32` returns 2 raised to x, rounded once under
+sections 4.1 and 5.5. NaR propagates and zero gives one. At or below -24, -56 or -120 respectively the result is
+minPos; at or above the corresponding positive limit it is maxPos. Integral powers can tie at truncated exponents.
+
+Software and Hastlayer use the same [certified byte table](.scratch/posit-2022-compliance/issues/17-certified-exp2-posit8.md#comments)
+or, at 16 and 32 bits, a separate integral scale and at most 49 fixed-point root products. The
+[wide-format certificate](.scratch/posit-2022-compliance/issues/18-certified-exp2-wide-formats.md#comments)
+checks the rounding bits over the entire reduced domain. This guarantee is specific to `Exp2`, not a license to
+compose rounded results for functions such as `Exp2Minus1`.
 
 ## Contributing and support
 

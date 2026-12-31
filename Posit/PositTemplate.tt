@@ -1200,6 +1200,9 @@ if (maximumExponentSize > 0)
             return new Posit8E2((byte)(word >> ((input.PositBits & 7) << 3)), fromBitMask: true);
         }
 
+<# } else if (maximumExponentSize == 2) { #>
+<#= GenerateExp2Member(positStructName, underlyingStructName, positSize) #>
+
 <# } #>
         #region Fused operations
 
@@ -1929,6 +1932,8 @@ namespace Lombiq.Arithmetics
 <#= GenerateSqrtMember("Posit32", "uint", 32, true) #>
 
 <#= GenerateIntegerMembers("Posit32", "uint", 32) #>
+
+<#= GenerateExp2Member("Posit32", "uint", 32) #>
     }
 }
 <#
@@ -2394,6 +2399,42 @@ string GenerateDivisionMember(string underlyingStructName, int size, bool isPart
     code.AppendLine();
     code.AppendLine("            var resultBits = (" + underlyingStructName + ")magnitude;");
     code.AppendLine("            return leftIsNegative != rightIsNegative ? GetTwosComplement(resultBits) : resultBits;");
+    code.Append("        }");
+    return code.ToString();
+}
+
+string GenerateExp2Member(string type, string storage, int size)
+{
+    var word = new E2Word(size, 64);
+    var code = new StringBuilder();
+    code.AppendLine("        /// <summary>Returns 2 raised to the input, rounded once per Posit Standard (2022), sections 4.1 and 5.5.</summary>");
+    code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+    code.AppendLine("        public static " + type + " Exp2(" + type + " number)");
+    code.AppendLine("        {");
+    code.AppendLine("            if (number.PositBits == NaRBitMask) return number;");
+    code.AppendLine("            if (number.PositBits == EmptyBitMask) return new " + type + "(FirstRegimeBitBitMask, fromBitMask: true);");
+    code.AppendLine();
+    code.AppendLine("            const ulong topBit = 1UL << 63;");
+    code.AppendLine("            var negative = (number.PositBits & SignBitMask) != EmptyBitMask;");
+    code.AppendLine("            ulong input = negative ? GetTwosComplement(number.PositBits) : number.PositBits;");
+    AppendE2OperandDecoding(code, word, "input");
+    code.AppendLine("            if (inputScale < -29) return new " + type + "(FirstRegimeBitBitMask, fromBitMask: true);");
+    code.AppendLine("            if (inputScale >= 7) return new " + type + "((" + storage + ")(negative ? 1 : SignBitMask - 1), fromBitMask: true);");
+    code.AppendLine();
+    code.AppendLine("            // All remaining inputs fit exactly with 49 fractional bits. Arithmetic shift gives floor even for x < 0.");
+    code.AppendLine("            var fixedPoint = (long)((inputSignificand << " + FormatInvariant(65 - size) + ") >> (14 - inputScale));");
+    code.AppendLine("            if (negative) fixedPoint = -fixedPoint;");
+    code.AppendLine("            var scale = (int)(fixedPoint >> 49);");
+    code.AppendLine("            var fraction = (ulong)fixedPoint << 15;");
+    code.AppendLine("            var power = PositHelper.Exp2Fraction(fraction);");
+    code.AppendLine();
+    AppendE2Rounding(code, word, "power", true, "fraction != 0", new[]
+    {
+        "The certified prefix covers every U1 bit. Nonintegral powers are strictly above it;",
+        "integer powers are exact and can tie where exponent bits are truncated."
+    });
+    code.AppendLine();
+    code.AppendLine("            return new " + type + "((" + storage + ")magnitude, fromBitMask: true);");
     code.Append("        }");
     return code.ToString();
 }

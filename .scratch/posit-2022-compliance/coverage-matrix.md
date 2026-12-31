@@ -29,7 +29,7 @@ Evidence values: `pending` means no ticket evidence recorded; `preserved` means 
 | 5.5 | rSqrt | `RSqrt` on all four surfaces | Pending | Pending | Pending |
 | 5.5 | exp | `Exp` on all four surfaces | Pending | Pending | Pending |
 | 5.5 | expMinus1 | `ExpMinus1` on all four surfaces | Pending | Pending | Pending |
-| 5.5 | exp2 | `Posit8E2.Exp2`; remaining surfaces pending ticket 18 | New E2 posit8 API only; other generated types unchanged | Verified: [ticket 17](issues/17-certified-exp2-posit8.md) checks all 256 raw inputs against exact integral powers, NaR and certified dyadic enclosures, plus hand-derived anchors | `PositExp2Calculator.Exp2Posit8` checked on CPU for every input; Catapult VHDL approved; synthesis, latency/resources, simulation and device checks deferred to 56 |
+| 5.5 | exp2 | `Exp2` on all four surfaces | [Ticket 17](issues/17-certified-exp2-posit8.md) byte table retained; [ticket 18](issues/18-certified-exp2-wide-formats.md) shares one generated wide kernel; non-E2 unchanged | Verified: `PositExp2Reference` exact powers and dyadic enclosures for every 8/16-bit input and both 32-bit surfaces on ties, saturation, hard and seeded cases; `PositExp2Tests` certifies all reduced fractions | Four `PositExp2Calculator` entries checked on CPU; Catapult VHDL approved; synthesis, latency/resources, simulation and device checks deferred to 56 |
 | 5.5 | exp2Minus1 | `Exp2Minus1` on all four surfaces | Pending | Pending | Pending |
 | 5.5 | exp10 | `Exp10` on all four surfaces | Pending | Pending | Pending |
 | 5.5 | exp10Minus1 | `Exp10Minus1` on all four surfaces | Pending | Pending | Pending |

@@ -1025,6 +1025,72 @@ namespace Lombiq.Arithmetics
 
         #endregion
 
+        /// <summary>Returns 2 raised to the input, rounded once per Posit Standard (2022), sections 4.1 and 5.5.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Posit16E2 Exp2(Posit16E2 number)
+        {
+            if (number.PositBits == NaRBitMask) return number;
+            if (number.PositBits == EmptyBitMask) return new Posit16E2(FirstRegimeBitBitMask, fromBitMask: true);
+
+            const ulong topBit = 1UL << 63;
+            var negative = (number.PositBits & SignBitMask) != EmptyBitMask;
+            ulong input = negative ? GetTwosComplement(number.PositBits) : number.PositBits;
+            var inputAligned = input << 49;
+            var inputRegimeIsPositive = inputAligned >= topBit;
+            var inputRunProbe = inputRegimeIsPositive ? ~inputAligned : inputAligned;
+            var inputRunLength = 0;
+            while (inputRunProbe < topBit)
+            {
+                inputRunProbe <<= 1;
+                inputRunLength++;
+            }
+
+            var inputRest = inputAligned << (inputRunLength + 1);
+            var inputScale = ((inputRegimeIsPositive ? inputRunLength - 1 : -inputRunLength) << 2) +
+                (int)(inputRest >> 62);
+            var inputSignificand = (1UL << 14) | ((inputRest << 2) >> 50);
+
+            if (inputScale < -29) return new Posit16E2(FirstRegimeBitBitMask, fromBitMask: true);
+            if (inputScale >= 7) return new Posit16E2((ushort)(negative ? 1 : SignBitMask - 1), fromBitMask: true);
+
+            // All remaining inputs fit exactly with 49 fractional bits. Arithmetic shift gives floor even for x < 0.
+            var fixedPoint = (long)((inputSignificand << 49) >> (14 - inputScale));
+            if (negative) fixedPoint = -fixedPoint;
+            var scale = (int)(fixedPoint >> 49);
+            var fraction = (ulong)fixedPoint << 15;
+            var power = PositHelper.Exp2Fraction(fraction);
+
+            ulong magnitude;
+            if (scale >= 56)
+            {
+                magnitude = SignBitMask - 1;
+            }
+            else if (scale < -56)
+            {
+                magnitude = 1;
+            }
+            else
+            {
+                // The certified prefix covers every U1 bit. Nonintegral powers are strictly above it;
+                // integer powers are exact and can tie where exponent bits are truncated.
+                var regimeK = scale >> 2;
+                var regime = regimeK >= 0 ? ~(ulong.MaxValue >> (regimeK + 1)) : topBit >> -regimeK;
+                var regimeLength = regimeK >= 0 ? regimeK + 2 : 1 - regimeK;
+                var exponentAndFraction = ((ulong)(scale & 3) << 62) |
+                    (((power) & (topBit - 1)) >> 1);
+                var encoding = regime | (exponentAndFraction >> regimeLength);
+                magnitude = encoding >> 49;
+                if ((encoding & (1UL << 48)) != 0 &&
+                    (fraction != 0 || (encoding & ((1UL << 48) - 1)) != 0 ||
+                    (magnitude & 1) != 0))
+                {
+                    magnitude++;
+                }
+            }
+
+            return new Posit16E2((ushort)magnitude, fromBitMask: true);
+        }
+
         #region Fused operations
 
         public static Posit16E2 FusedSum(Posit16E2[] posits)
