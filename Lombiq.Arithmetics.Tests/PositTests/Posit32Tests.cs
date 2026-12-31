@@ -70,7 +70,7 @@ public class Posit32Tests
 
         Assert.AreEqual(new Posit32(int.MaxValue).PositBits, 0b_01111111_10110000_00000000_00000000);
 
-        Assert.AreEqual(new Posit32(int.MinValue).PositBits, 0b_10000000_01010000_00000000_00000000);
+        Assert.AreEqual(new Posit32(int.MinValue).PositBits, Posit32.NaRBitMask);
 
         Assert.AreEqual(new Posit32(int.MaxValue - 1).PositBits, 0b_01111111_10110000_00000000_00000000);
     }
@@ -233,7 +233,8 @@ public class Posit32Tests
         Assert.AreEqual((int)positNegative13, -13);
 
         var positIntMaxValue = new Posit32(int.MaxValue);
-        Assert.AreEqual((int)positIntMaxValue, int.MaxValue);
+        // int.MaxValue rounds up to 2^31, outside the signed range.
+        Assert.AreEqual((int)positIntMaxValue, int.MinValue);
         var positCloseToIntMaxValue = new Posit32(2_147_481_600);
         Assert.AreEqual((int)positCloseToIntMaxValue, 2_147_481_600);
     }

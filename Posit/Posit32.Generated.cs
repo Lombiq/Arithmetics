@@ -557,5 +557,141 @@ namespace Lombiq.Arithmetics
 
             return new Posit32((uint)magnitude, fromBitMask: true);
         }
+
+        public Posit32(sbyte value) =>
+            PositBits = FromIntegerBits((byte)value, 1UL << 7, signed: true);
+
+        public static explicit operator sbyte(Posit32 x) =>
+            (sbyte)ToIntegerBits(x.PositBits, 1UL << 7, signed: true);
+
+        public Posit32(byte value) =>
+            PositBits = FromIntegerBits(value, 1UL << 7, signed: false);
+
+        public static explicit operator byte(Posit32 x) =>
+            (byte)ToIntegerBits(x.PositBits, 1UL << 7, signed: false);
+
+        public Posit32(short value) =>
+            PositBits = FromIntegerBits((ushort)value, 1UL << 15, signed: true);
+
+        public static explicit operator short(Posit32 x) =>
+            (short)ToIntegerBits(x.PositBits, 1UL << 15, signed: true);
+
+        public Posit32(ushort value) =>
+            PositBits = FromIntegerBits(value, 1UL << 15, signed: false);
+
+        public static explicit operator ushort(Posit32 x) =>
+            (ushort)ToIntegerBits(x.PositBits, 1UL << 15, signed: false);
+
+        public static explicit operator uint(Posit32 x) =>
+            (uint)ToIntegerBits(x.PositBits, 1UL << 31, signed: false);
+
+        public Posit32(long value) =>
+            PositBits = FromIntegerBits((ulong)value, 1UL << 63, signed: true);
+
+        public static explicit operator long(Posit32 x) =>
+            (long)ToIntegerBits(x.PositBits, 1UL << 63, signed: true);
+
+        public Posit32(ulong value) =>
+            PositBits = FromIntegerBits(value, 1UL << 63, signed: false);
+
+        public static explicit operator ulong(Posit32 x) =>
+            (ulong)ToIntegerBits(x.PositBits, 1UL << 63, signed: false);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static uint FromIntegerBits(ulong bits, ulong signBit, bool signed)
+        {
+            if (bits == signBit) return NaRBitMask;
+            if (bits == 0) return EmptyBitMask;
+
+            const ulong topBit = 1UL << 63;
+            var negative = signed && bits > signBit;
+            // Subtraction modulo 2^64 also covers a 64-bit source (signBit << 1 is then zero).
+            var significand = negative ? (signBit << 1) - bits : bits;
+            var scale = 63;
+            while (significand < topBit)
+            {
+                significand <<= 1;
+                scale--;
+            }
+
+            ulong magnitude;
+            if (scale >= 120)
+            {
+                magnitude = SignBitMask - 1;
+            }
+            else
+            {
+                // At most 18 bits fall off (scale <= 63). The entire low half is below the U1 bit,
+                // so its OR preserves all such bits without turning a tie into a round-up.
+                var regimeK = scale >> 2;
+                var regime = regimeK >= 0 ? ~(ulong.MaxValue >> (regimeK + 1)) : topBit >> -regimeK;
+                var regimeLength = regimeK >= 0 ? regimeK + 2 : 1 - regimeK;
+                var exponentAndFraction = ((ulong)(scale & 3) << 62) |
+                    (((significand) & (topBit - 1)) >> 1);
+                var encoding = regime | (exponentAndFraction >> regimeLength);
+                magnitude = encoding >> 33;
+                if ((encoding & (1UL << 32)) != 0 &&
+                    ((significand & uint.MaxValue) != 0 || (encoding & ((1UL << 32) - 1)) != 0 ||
+                    (magnitude & 1) != 0))
+                {
+                    magnitude++;
+                }
+            }
+
+            var resultBits = (uint)magnitude;
+            return negative ? GetTwosComplement(resultBits) : resultBits;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static ulong ToIntegerBits(uint bits, ulong signBit, bool signed)
+        {
+            if ((bits & (SignBitMask - 1)) == 0) return bits == EmptyBitMask ? 0UL : signBit;
+
+            const ulong topBit = 1UL << 63;
+            var negative = (bits & SignBitMask) != 0;
+            ulong value = negative ? GetTwosComplement(bits) : bits;
+            var valueAligned = value << 33;
+            var valueRegimeIsPositive = valueAligned >= topBit;
+            var valueRunProbe = valueRegimeIsPositive ? ~valueAligned : valueAligned;
+            var valueRunLength = 0;
+            while (valueRunProbe < topBit)
+            {
+                valueRunProbe <<= 1;
+                valueRunLength++;
+            }
+
+            var valueRest = valueAligned << (valueRunLength + 1);
+            var valueScale = ((valueRegimeIsPositive ? valueRunLength - 1 : -valueRunLength) << 2) +
+                (int)(valueRest >> 62);
+            var valueSignificand = (1UL << 30) | ((valueRest << 2) >> 34);
+
+            ulong magnitude;
+            if (valueScale >= 64)
+            {
+                magnitude = signBit;
+            }
+            else if (valueScale < 0)
+            {
+                // Half ties to zero, including for negative inputs to unsigned conversions.
+                magnitude = valueScale == -1 && valueSignificand > (1UL << (Size - 2)) ? 1UL : 0UL;
+            }
+            else
+            {
+                // Align the hidden bit at 63. The low 63 bits after scaling are the exact fraction.
+                var significand = valueSignificand << (65 - Size);
+                magnitude = significand >> (63 - valueScale);
+                var remainder = (significand << valueScale) & (topBit - 1);
+                if (remainder > (topBit >> 1) || (remainder == (topBit >> 1) && (magnitude & 1) != 0))
+                {
+                    magnitude++;
+                }
+            }
+
+            // The signed minimum has the same bits as the out-of-range sentinel.
+            var limit = signed ? signBit - 1 : signBit | (signBit - 1);
+            var result = negative ? 0UL - magnitude : magnitude;
+            return magnitude > limit || (!signed && negative && magnitude != 0) ? signBit : result;
+        }
+
     }
 }

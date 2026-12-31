@@ -18,6 +18,24 @@ internal static class PositUnaryReference
             return [nar, nar, nar, nar, nar, nar, (bits + 1) & mask, (bits - 1) & mask];
         }
 
+        var (nearest, floor, ceiling) = RoundToIntegers(value);
+
+        return
+        [
+            EncodeExact(new(-value.Coefficient, value.Exponent), size),
+            EncodeExact(new(BigInteger.Abs(value.Coefficient), value.Exponent), size),
+            EncodeExact(new(value.Coefficient.Sign, 0), size),
+            EncodeExact(new(nearest, 0), size),
+            EncodeExact(new(ceiling, 0), size),
+            EncodeExact(new(floor, 0), size),
+            unchecked(bits + 1) & mask,
+            unchecked(bits - 1) & mask,
+        ];
+    }
+
+    public static (BigInteger Nearest, BigInteger Floor, BigInteger Ceiling) RoundToIntegers(PositEncodingReference value)
+    {
+        if (value.IsNaR) throw new ArgumentException("NaR has no integer value.", nameof(value));
         var numerator = value.Coefficient;
         var denominator = BigInteger.One;
         if (value.Exponent >= 0) numerator <<= value.Exponent;
@@ -30,18 +48,7 @@ internal static class PositUnaryReference
         var nearest = halfComparison > 0 || (halfComparison == 0 && !truncated.IsEven)
             ? truncated + numerator.Sign
             : truncated;
-
-        return
-        [
-            EncodeExact(new(-value.Coefficient, value.Exponent), size),
-            EncodeExact(new(BigInteger.Abs(value.Coefficient), value.Exponent), size),
-            EncodeExact(new(numerator.Sign, 0), size),
-            EncodeExact(new(nearest, 0), size),
-            EncodeExact(new(ceiling, 0), size),
-            EncodeExact(new(floor, 0), size),
-            unchecked(bits + 1) & mask,
-            unchecked(bits - 1) & mask,
-        ];
+        return (nearest, floor, ceiling);
     }
 
     // Search signed numeric order using only the independently decoded standard equation.

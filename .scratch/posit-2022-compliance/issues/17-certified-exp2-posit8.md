@@ -57,9 +57,11 @@ low byte is already correctly rounded. There is no approximation, loop, host cal
 reads cell 0 and writes cell 1; `PositExp2Tests` checks all 256 on the CPU. The Catapult approval inlines `Exp2`.
 A discarded switch version folded the shift operand to the last case literal; equality chains also decompiled to
 unsupported switch expressions. With ranges, a static trace of the 23 emitted conditions, targets and assigned
-words reproduced all 256 certified bytes. No existing approval changed. Two forced T4 passes matched on all
-34 outputs. Arithmetics passed 397/397, VHDL 65/65 and NuGetTest 1/1; SDK Debug rebuild and NuGet Release build
-passed with analyzers and zero warnings. See the [coverage matrix](../coverage-matrix.md).
+words reproduced all 256 certified bytes. After integrating tickets 30 and 12, the complete Exp2 snapshot matched
+under a one-to-one rename of 28 locals (424 occurrences). No other approval differs from the integrated base.
+Two forced T4 passes matched on all 34 outputs. Arithmetics passed 417/417, VHDL 71/71 and NuGetTest 1/1;
+SDK Debug rebuild and NuGet Release build passed with analyzers and zero warnings.
+See the [coverage matrix](../coverage-matrix.md).
 
 **Ticket 18.** Do not scale the table or materialize `2^m` for large numerators. Separate the integral scale
 from the fractional bits. The latter can select products of successively square-rooted 2, enclosing every root

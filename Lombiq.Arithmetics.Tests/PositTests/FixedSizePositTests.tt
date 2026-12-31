@@ -180,6 +180,18 @@ namespace Lombiq.Arithmetics.Tests
             Xunit.Assert.Equal(maximum, <#= structName #>.Abs(-maximum));
         }
 
+<# if (MaximumExponentSize == 2) { #>
+        [Fact]
+        public void IntegerConversionsMatchExactValues() =>
+            PositIntegerTests.Verify(<#= positSizes[i] #>, bits =>
+            [
+                new <#= structName #>((sbyte)bits).PositBits, new <#= structName #>((byte)bits).PositBits,
+                new <#= structName #>((short)bits).PositBits, new <#= structName #>((ushort)bits).PositBits,
+                new <#= structName #>((int)bits).PositBits, new <#= structName #>((uint)bits).PositBits,
+                new <#= structName #>((long)bits).PositBits, new <#= structName #>(bits).PositBits,
+            ], bits => new <#= structName #>((<#= underLyingStructureName[i] #>)bits, fromBitMask: true));
+
+<# } #>
         [Fact]
         public void <#= structName#>_IntConversionIsCorrect()
         {
@@ -198,7 +210,10 @@ namespace Lombiq.Arithmetics.Tests
 
             Assert.AreEqual((int)new <#= structName#>(-1024), <#= FormatNumber(-1024 < -maxValue ? -maxValue : -1024) #>);
 
-            <# if(i>0){ #>Assert.AreEqual((int)new <#= structName#>(int.MaxValue), <#= FormatNumber(int.MaxValue > maxValue ? maxValue : int.MaxValue) #>);
+<# if (MaximumExponentSize == 2) { #>
+            Assert.AreEqual(new <#= structName#>(int.MinValue).PositBits, <#= structName#>.NaRBitMask);
+<# } #>
+            <# if(i>0){ #>Assert.AreEqual((int)new <#= structName#>(int.MaxValue), <#= MaximumExponentSize == 2 ? "int.MinValue" : FormatNumber(int.MaxValue > maxValue ? maxValue : int.MaxValue) #>);
             Assert.AreEqual((int)new <#= structName#>(int.MinValue), <#= FormatNumber(int.MinValue < -maxValue ? -maxValue : int.MinValue) #>);
             Assert.AreEqual((int)new <#= structName#>(100), 100);<# } #>						
         }

@@ -138,6 +138,16 @@ namespace Lombiq.Arithmetics.Tests
         }
 
         [Fact]
+        public void IntegerConversionsMatchExactValues() =>
+            PositIntegerTests.Verify(8, bits =>
+            [
+                new Posit8E2((sbyte)bits).PositBits, new Posit8E2((byte)bits).PositBits,
+                new Posit8E2((short)bits).PositBits, new Posit8E2((ushort)bits).PositBits,
+                new Posit8E2((int)bits).PositBits, new Posit8E2((uint)bits).PositBits,
+                new Posit8E2((long)bits).PositBits, new Posit8E2(bits).PositBits,
+            ], bits => new Posit8E2((byte)bits, fromBitMask: true));
+
+        [Fact]
         public void Posit8E2_IntConversionIsCorrect()
         {
             Assert.AreEqual(new Posit8E2(0).PositBits, 0);
@@ -152,6 +162,7 @@ namespace Lombiq.Arithmetics.Tests
             
             Assert.AreEqual((int)new Posit8E2(-1024), -1024);
 
+            Assert.AreEqual(new Posit8E2(int.MinValue).PositBits, Posit8E2.NaRBitMask);
             						
         }
 

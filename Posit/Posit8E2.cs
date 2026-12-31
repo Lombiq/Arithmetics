@@ -109,76 +109,149 @@ namespace Lombiq.Arithmetics
                 (byte)(q >> (QuireSize - Size)));
         }
 
-        public Posit8E2(uint value)
-        {
-            if (value == 0)
-            {
-                PositBits = (byte)value;
-                return;
-            }
+        public Posit8E2(sbyte value) =>
+            PositBits = FromIntegerBits((byte)value, 1UL << 7, signed: true);
 
-            var exponentValue = (byte)(PositHelper.GetMostSignificantOnePosition(value) - 1);
+        public static explicit operator sbyte(Posit8E2 x) =>
+            (sbyte)ToIntegerBits(x.PositBits, 1UL << 7, signed: true);
 
-            byte kValue = 0;
-            while (exponentValue >= 1 << MaximumExponentSize && kValue < Size - 1)
-            {
-                exponentValue -= 1 << MaximumExponentSize;
-                kValue++;
-            }
+        public Posit8E2(byte value) =>
+            PositBits = FromIntegerBits(value, 1UL << 7, signed: false);
 
-            if (kValue > (Size - 2))
-            {
-                kValue = Size - 2;
-                exponentValue = 0;
-            }
+        public static explicit operator byte(Posit8E2 x) =>
+            (byte)ToIntegerBits(x.PositBits, 1UL << 7, signed: false);
 
-            PositBits = AssemblePositBitsWithRounding(
-                signBit: false,
-                kValue,
-                exponentValue,
-                value);
-        }
+        public Posit8E2(short value) =>
+            PositBits = FromIntegerBits((ushort)value, 1UL << 15, signed: true);
+
+        public static explicit operator short(Posit8E2 x) =>
+            (short)ToIntegerBits(x.PositBits, 1UL << 15, signed: true);
+
+        public Posit8E2(ushort value) =>
+            PositBits = FromIntegerBits(value, 1UL << 15, signed: false);
+
+        public static explicit operator ushort(Posit8E2 x) =>
+            (ushort)ToIntegerBits(x.PositBits, 1UL << 15, signed: false);
 
         public Posit8E2(int value) =>
-            PositBits = value >= 0
-                ? new Posit8E2((uint)value).PositBits
-                : GetTwosComplement(new Posit8E2((uint)-value).PositBits);
+            PositBits = FromIntegerBits((uint)value, 1UL << 31, signed: true);
 
-        public Posit8E2(ulong value)
-        {
-            if (value == 0)
-            {
-                PositBits = (byte)value;
+        public static explicit operator int(Posit8E2 x) =>
+            (int)ToIntegerBits(x.PositBits, 1UL << 31, signed: true);
 
-                return;
-            }
+        public Posit8E2(uint value) =>
+            PositBits = FromIntegerBits(value, 1UL << 31, signed: false);
 
-            var exponentValue = (byte)(PositHelper.GetMostSignificantOnePosition(value) - 1);
-
-            byte kValue = 0;
-            while (exponentValue >= 1 << MaximumExponentSize && kValue < Size - 1)
-            {
-                exponentValue -= 1 << MaximumExponentSize;
-                kValue++;
-            }
-
-            if (kValue > (Size - 2))
-            {
-                kValue = Size - 2;
-                exponentValue = 0;
-            }
-
-            PositBits = AssemblePositBitsWithRounding(
-                signBit: false,
-                kValue,
-                exponentValue,
-                value);
-        }
+        public static explicit operator uint(Posit8E2 x) =>
+            (uint)ToIntegerBits(x.PositBits, 1UL << 31, signed: false);
 
         public Posit8E2(long value) =>
-            PositBits = value >= 0
-                ? new Posit8E2((ulong)value).PositBits
-                : GetTwosComplement(new Posit8E2((ulong)-value).PositBits);
+            PositBits = FromIntegerBits((ulong)value, 1UL << 63, signed: true);
+
+        public static explicit operator long(Posit8E2 x) =>
+            (long)ToIntegerBits(x.PositBits, 1UL << 63, signed: true);
+
+        public Posit8E2(ulong value) =>
+            PositBits = FromIntegerBits(value, 1UL << 63, signed: false);
+
+        public static explicit operator ulong(Posit8E2 x) =>
+            (ulong)ToIntegerBits(x.PositBits, 1UL << 63, signed: false);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static byte FromIntegerBits(ulong bits, ulong signBit, bool signed)
+        {
+            if (bits == signBit) return NaRBitMask;
+            if (bits == 0) return EmptyBitMask;
+
+            const ulong topBit = 1UL << 63;
+            var negative = signed && bits > signBit;
+            // Subtraction modulo 2^64 also covers a 64-bit source (signBit << 1 is then zero).
+            var significand = negative ? (signBit << 1) - bits : bits;
+            var scale = 63;
+            while (significand < topBit)
+            {
+                significand <<= 1;
+                scale--;
+            }
+
+            ulong magnitude;
+            if (scale >= 24)
+            {
+                magnitude = SignBitMask - 1;
+            }
+            else
+            {
+                // At most 18 bits fall off (scale <= 63). The entire low half is below the U1 bit,
+                // so its OR preserves all such bits without turning a tie into a round-up.
+                var regimeK = scale >> 2;
+                var regime = regimeK >= 0 ? ~(ulong.MaxValue >> (regimeK + 1)) : topBit >> -regimeK;
+                var regimeLength = regimeK >= 0 ? regimeK + 2 : 1 - regimeK;
+                var exponentAndFraction = ((ulong)(scale & 3) << 62) |
+                    (((significand) & (topBit - 1)) >> 1);
+                var encoding = regime | (exponentAndFraction >> regimeLength);
+                magnitude = encoding >> 57;
+                if ((encoding & (1UL << 56)) != 0 &&
+                    ((significand & uint.MaxValue) != 0 || (encoding & ((1UL << 56) - 1)) != 0 ||
+                    (magnitude & 1) != 0))
+                {
+                    magnitude++;
+                }
+            }
+
+            var resultBits = (byte)magnitude;
+            return negative ? GetTwosComplement(resultBits) : resultBits;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static ulong ToIntegerBits(byte bits, ulong signBit, bool signed)
+        {
+            if ((bits & (SignBitMask - 1)) == 0) return bits == EmptyBitMask ? 0UL : signBit;
+
+            const ulong topBit = 1UL << 63;
+            var negative = (bits & SignBitMask) != 0;
+            ulong value = negative ? GetTwosComplement(bits) : bits;
+            var valueAligned = value << 57;
+            var valueRegimeIsPositive = valueAligned >= topBit;
+            var valueRunProbe = valueRegimeIsPositive ? ~valueAligned : valueAligned;
+            var valueRunLength = 0;
+            while (valueRunProbe < topBit)
+            {
+                valueRunProbe <<= 1;
+                valueRunLength++;
+            }
+
+            var valueRest = valueAligned << (valueRunLength + 1);
+            var valueScale = ((valueRegimeIsPositive ? valueRunLength - 1 : -valueRunLength) << 2) +
+                (int)(valueRest >> 62);
+            var valueSignificand = (1UL << 6) | ((valueRest << 2) >> 58);
+
+            ulong magnitude;
+            if (valueScale >= 64)
+            {
+                magnitude = signBit;
+            }
+            else if (valueScale < 0)
+            {
+                // Half ties to zero, including for negative inputs to unsigned conversions.
+                magnitude = valueScale == -1 && valueSignificand > (1UL << (Size - 2)) ? 1UL : 0UL;
+            }
+            else
+            {
+                // Align the hidden bit at 63. The low 63 bits after scaling are the exact fraction.
+                var significand = valueSignificand << (65 - Size);
+                magnitude = significand >> (63 - valueScale);
+                var remainder = (significand << valueScale) & (topBit - 1);
+                if (remainder > (topBit >> 1) || (remainder == (topBit >> 1) && (magnitude & 1) != 0))
+                {
+                    magnitude++;
+                }
+            }
+
+            // The signed minimum has the same bits as the out-of-range sentinel.
+            var limit = signed ? signBit - 1 : signBit | (signBit - 1);
+            var result = negative ? 0UL - magnitude : magnitude;
+            return magnitude > limit || (!signed && negative && magnitude != 0) ? signBit : result;
+        }
 
         public Posit8E2(float floatBits)
         {
@@ -1542,31 +1615,6 @@ namespace Lombiq.Arithmetics
 
         #region Conversion Operators
 
-        public static explicit operator int(Posit8E2 x)
-        {
-            uint result;
-            if (x.PositBits == 0) return 0;
-
-            var scaleFactor = x.GetRegimeKValue() * (1 << MaximumExponentSize);
-            scaleFactor += (int)x.GetExponentValue();
-
-            // The posit fits into the range.
-            if (scaleFactor + 1 <= 31)
-            {
-                var mostSignificantOnePosition = PositHelper.GetMostSignificantOnePosition(x.FractionWithHiddenBit());
-
-                result = scaleFactor - mostSignificantOnePosition + 1 >= 0
-                    ? (uint)(x.FractionWithHiddenBit() << (scaleFactor - mostSignificantOnePosition + 1))
-                    : (uint)(x.FractionWithHiddenBit() >> -(scaleFactor - mostSignificantOnePosition + 1));
-            }
-            else
-            {
-                return x.IsPositive() ? int.MaxValue : int.MinValue;
-            }
-
-            return x.IsPositive() ? (int)result : (int)-result;
-        }
-
         public static explicit operator float(Posit8E2 x)
         {
             if (x.IsNaN()) return float.NaN;
@@ -1826,13 +1874,13 @@ namespace Lombiq.Arithmetics
 
         public char ToChar(IFormatProvider provider) => throw new InvalidCastException();
 
-        public sbyte ToSByte(IFormatProvider provider) => (sbyte)(int)this;
+        public sbyte ToSByte(IFormatProvider provider) => (sbyte)this;
 
-        public byte ToByte(IFormatProvider provider) => (byte)(uint)this;
+        public byte ToByte(IFormatProvider provider) => (byte)this;
 
-        public short ToInt16(IFormatProvider provider) => (short)(int)this;
+        public short ToInt16(IFormatProvider provider) => (short)this;
 
-        public ushort ToUInt16(IFormatProvider provider) => (ushort)(uint)this;
+        public ushort ToUInt16(IFormatProvider provider) => (ushort)this;
 
         public int ToInt32(IFormatProvider provider) => (int)this;
 
