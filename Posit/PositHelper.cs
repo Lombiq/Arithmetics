@@ -251,5 +251,49 @@ namespace Lombiq.Arithmetics
 
             return product;
         }
+
+        // For t = (m / 2^30) * 2^-shift < 1, return |2^(+/-t) - 1| * 2^shift in Q63.
+        // Factor out the first t so the final multiply never loses a tiny input. See ticket 19.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ulong Exp2Minus1Fraction(ulong m, int shift, bool negative)
+        {
+            ulong series = 0;
+            for (var degree = 18; degree >= 1; degree--)
+            {
+                // floor(2^63 * ln(2)^degree / degree!). Use ranges for Hastlayer.
+                ulong coefficient;
+                if (degree < 10)
+                {
+                    if (degree < 2) coefficient = 0x58B90BFBE8E7BCD5UL;
+                    else if (degree < 3) coefficient = 0x1EBFBDFF82C58EA8UL;
+                    else if (degree < 4) coefficient = 0x71AC235C1282FE2UL;
+                    else if (degree < 5) coefficient = 0x13B2AB6FBA4E772UL;
+                    else if (degree < 6) coefficient = 0x2BB0FFCF14CE62UL;
+                    else if (degree < 7) coefficient = 0x50C244BE1B1E1UL;
+                    else if (degree < 8) coefficient = 0x7FF2FF1622C3UL;
+                    else if (degree < 9) coefficient = 0xB160111D2E4UL;
+                    else coefficient = 0xDA929E9CAFUL;
+                }
+                else
+                {
+                    if (degree < 11) coefficient = 0xF267A8AC5UL;
+                    else if (degree < 12) coefficient = 0xF465639AUL;
+                    else if (degree < 13) coefficient = 0xE1DEB28UL;
+                    else if (degree < 14) coefficient = 0xC0B0C9UL;
+                    else if (degree < 15) coefficient = 0x98A4BUL;
+                    else if (degree < 16) coefficient = 0x70DBUL;
+                    else if (degree < 17) coefficient = 0x4E3UL;
+                    else if (degree < 18) coefficient = 0x33UL;
+                    else coefficient = 1;
+                }
+
+                var tail = series >> shift;
+                var sum = negative ? coefficient - tail : coefficient + tail;
+                // Split before multiplying: the high half contributes an exact multiple of four.
+                series = (((sum >> 32) * m) << 2) + (((sum & uint.MaxValue) * m) >> 30);
+            }
+
+            return series;
+        }
     }
 }

@@ -366,8 +366,12 @@ minPos; at or above the corresponding positive limit it is maxPos. Integral powe
 Software and Hastlayer use the same [certified byte table](.scratch/posit-2022-compliance/issues/17-certified-exp2-posit8.md#comments)
 or, at 16 and 32 bits, a separate integral scale and at most 49 fixed-point root products. The
 [wide-format certificate](.scratch/posit-2022-compliance/issues/18-certified-exp2-wide-formats.md#comments)
-checks the rounding bits over the entire reduced domain. This guarantee is specific to `Exp2`, not a license to
-compose rounded results for functions such as `Exp2Minus1`.
+checks the rounding bits over the entire reduced domain.
+
+Use `Exp2Minus1(x)` on the same four types for 2 raised to x **minus one**, rounded once. Unlike subtracting
+one from `Exp2(x)`, it preserves tiny differences, including signed minPos. NaR propagates, zero gives zero,
+and inputs at or below -5, -13 or -29 respectively round to -1. Software and Hastlayer share a scaled,
+18-step series with a [separate rounding certificate](.scratch/posit-2022-compliance/issues/19-exp2-minus-one.md#comments).
 
 ## Decimal input (2022 standard)
 
