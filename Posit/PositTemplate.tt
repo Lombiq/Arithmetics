@@ -1047,6 +1047,16 @@ else
 
         #region Algebraic functions
 
+<#
+if (maximumExponentSize == 2)
+{
+#>
+<#= GenerateSqrtMember(positStructName, underlyingStructName, positSize, false) #>
+<#
+}
+else
+{
+#>
         public static <#= positStructName #> Sqrt(<#= positStructName #> number)
         {
             if (number.IsNaN() || number.IsZero()) return number;
@@ -1131,6 +1141,9 @@ if (maximumExponentSize > 0)
                     resultFractionBits),
                 fromBitMask: true);
         }
+<#
+}
+#>
 
         #endregion
 
@@ -1896,6 +1909,8 @@ namespace Lombiq.Arithmetics
 <#= GenerateMultiplicationMember("uint", 32, true) #>
 
 <#= GenerateDivisionMember("uint", 32, true) #>
+
+<#= GenerateSqrtMember("Posit32", "uint", 32, true) #>
     }
 }
 <#
@@ -2269,6 +2284,57 @@ string GenerateDivisionMember(string underlyingStructName, int size, bool isPart
     return code.ToString();
 }
 
+string GenerateSqrtMember(string positStructName, string underlyingStructName, int size, bool isPartialImplementation)
+{
+    var word = new E2Word(size);
+    var partial = isPartialImplementation ? " partial" : string.Empty;
+    var code = new StringBuilder();
+
+    code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+    code.AppendLine("        public static" + partial + " " + positStructName + " Sqrt(" + positStructName + " number)");
+    code.AppendLine("        {");
+    code.AppendLine("            if ((number.PositBits & SignBitMask) != EmptyBitMask) return new " + positStructName + "(NaRBitMask, fromBitMask: true);");
+    code.AppendLine("            if (number.PositBits == EmptyBitMask) return number;");
+    code.AppendLine();
+    code.AppendLine("            const " + word.WideStructName + " topBit = " + word.One + " << " + FormatInvariant(word.WideSize - 1) + ";");
+    code.AppendLine("            " + word.WideStructName + " input = number.PositBits;");
+    AppendE2OperandDecoding(code, word, "input");
+    code.AppendLine("            // Absorb the odd scale bit into the significand, placing its binary point after the top pair.");
+    code.AppendLine("            var scale = inputScale >> 1;");
+    code.AppendLine("            var pairs = inputSignificand << (" + FormatInvariant(word.WideSize - size) + " + (inputScale & 1));");
+    code.AppendLine("            " + word.WideStructName + " root = 0;");
+    code.AppendLine("            " + word.WideStructName + " remainder = 0;");
+    code.AppendLine("            for (var i = 0; i < " + FormatInvariant(size - 3) + "; i++)");
+    code.AppendLine("            {");
+    code.AppendLine("                // Each pair quadruples the prefix. After doubling its root, the next square costs 2 * root + 1.");
+    code.AppendLine("                remainder = (remainder << 2) | (pairs >> " + FormatInvariant(word.WideSize - 2) + ");");
+    code.AppendLine("                pairs <<= 2;");
+    code.AppendLine("                root <<= 1;");
+    code.AppendLine("                var trial = (root << 1) + 1;");
+    code.AppendLine("                if (remainder >= trial)");
+    code.AppendLine("                {");
+    code.AppendLine("                    remainder -= trial;");
+    code.AppendLine("                    root++;");
+    code.AppendLine("                }");
+    code.AppendLine("            }");
+    code.AppendLine();
+    AppendE2Rounding(
+        code,
+        word,
+        topAlignedSignificand: "root << " + FormatInvariant(word.WideSize - size + 3),
+        clampsToMinPos: false,
+        stickyCondition: "remainder != 0",
+        comment: new[]
+        {
+            "The root includes the hidden bit, up to Size - 5 fraction bits and the U1 bit (section 4.1).",
+            "All input bits were consumed, so a nonzero remainder puts the exact root above this prefix."
+        });
+    code.AppendLine();
+    code.AppendLine("            return new " + positStructName + "((" + underlyingStructName + ")magnitude, fromBitMask: true);");
+    code.Append("        }");
+    return code.ToString();
+}
+
 // The word the E2 kernels compute in. It is twice the posit size (at least 32 bits), so neither decoding, the
 // intermediate result nor the unbounded encoding drops a bit.
 class E2Word
@@ -2297,11 +2363,15 @@ void AppendE2OperandMagnitudes(StringBuilder code, E2Word word)
     code.AppendLine("            " + word.WideStructName + " right = rightIsNegative ? GetTwosComplement(rightBits) : rightBits;");
 }
 
-// Declares each magnitude's scale and hidden-bit significand: leftScale, leftSignificand, rightScale, rightSignificand.
-void AppendE2OperandDecoding(StringBuilder code, E2Word word)
+// Declares each magnitude's scale and hidden-bit significand, e.g. leftScale and leftSignificand.
+void AppendE2OperandDecoding(StringBuilder code, E2Word word, string singleOperand = null)
 {
-    code.AppendLine("            // Decode both magnitudes from their top-aligned regime; truncated exponent and fraction bits read as 0.");
-    foreach (var name in new[] { "left", "right" })
+    if (singleOperand == null)
+    {
+        code.AppendLine("            // Decode both magnitudes from their top-aligned regime; truncated exponent and fraction bits read as 0.");
+    }
+
+    foreach (var name in singleOperand == null ? new[] { "left", "right" } : new[] { singleOperand })
     {
         code.AppendLine("            var " + name + "Aligned = " + name + " << " + FormatInvariant(word.WideSize - word.Size + 1) + ";");
         code.AppendLine("            var " + name + "RegimeIsPositive = " + name + "Aligned >= topBit;");

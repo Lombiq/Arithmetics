@@ -995,69 +995,73 @@ namespace Lombiq.Arithmetics
 
         #region Algebraic functions
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static Posit8E2 Sqrt(Posit8E2 number)
         {
-            if (number.IsNaN() || number.IsZero()) return number;
-            if (!number.IsPositive()) return new Posit8E2(NaNBitMask, fromBitMask: true);
+            if ((number.PositBits & SignBitMask) != EmptyBitMask) return new Posit8E2(NaRBitMask, fromBitMask: true);
+            if (number.PositBits == EmptyBitMask) return number;
 
-            var inputScaleFactor = number.CalculateScaleFactor();
-            var inputFractionWithHiddenBit = (ushort)number.FractionWithHiddenBitWithoutSignCheck();
-
-            ushort resultFractionBits = 0;
-            ushort startingEstimate = 0;
-            ushort temporaryEstimate;
-            ushort estimateMaskingBit = (ushort)SignBitMask << (Size - 2);
-
-            // If the scaleFactor is odd, shift the number to make it even.
-            if ((inputScaleFactor & 1) != 0)
+            const uint topBit = 1U << 31;
+            uint input = number.PositBits;
+            var inputAligned = input << 25;
+            var inputRegimeIsPositive = inputAligned >= topBit;
+            var inputRunProbe = inputRegimeIsPositive ? ~inputAligned : inputAligned;
+            var inputRunLength = 0;
+            while (inputRunProbe < topBit)
             {
-                inputScaleFactor -= 1;
-                inputFractionWithHiddenBit += inputFractionWithHiddenBit;
-                estimateMaskingBit <<= 1;
+                inputRunProbe <<= 1;
+                inputRunLength++;
             }
 
-            inputScaleFactor >>= 1;
-            var shiftLeftBy = (2 * Size) - 2 - PositHelper.GetMostSignificantOnePosition(inputFractionWithHiddenBit);
+            var inputRest = inputAligned << (inputRunLength + 1);
+            var inputScale = ((inputRegimeIsPositive ? inputRunLength - 1 : -inputRunLength) << 2) +
+                (int)(inputRest >> 30);
+            var inputSignificand = (1U << 6) | ((inputRest << 2) >> 26);
 
-            if (shiftLeftBy >= 0)
+            // Absorb the odd scale bit into the significand, placing its binary point after the top pair.
+            var scale = inputScale >> 1;
+            var pairs = inputSignificand << (24 + (inputScale & 1));
+            uint root = 0;
+            uint remainder = 0;
+            for (var i = 0; i < 5; i++)
             {
-                inputFractionWithHiddenBit <<= shiftLeftBy;
+                // Each pair quadruples the prefix. After doubling its root, the next square costs 2 * root + 1.
+                remainder = (remainder << 2) | (pairs >> 30);
+                pairs <<= 2;
+                root <<= 1;
+                var trial = (root << 1) + 1;
+                if (remainder >= trial)
+                {
+                    remainder -= trial;
+                    root++;
+                }
+            }
+
+            uint magnitude;
+            if (scale >= 24)
+            {
+                magnitude = SignBitMask - 1;
             }
             else
             {
-                inputFractionWithHiddenBit <<= 1;
-            }
-
-            while (estimateMaskingBit != 0)
-            {
-                temporaryEstimate = (ushort)(startingEstimate + estimateMaskingBit);
-
-                if (temporaryEstimate <= inputFractionWithHiddenBit)
+                // The root includes the hidden bit, up to Size - 5 fraction bits and the U1 bit (section 4.1).
+                // All input bits were consumed, so a nonzero remainder puts the exact root above this prefix.
+                var regimeK = scale >> 2;
+                var regime = regimeK >= 0 ? ~(uint.MaxValue >> (regimeK + 1)) : topBit >> -regimeK;
+                var regimeLength = regimeK >= 0 ? regimeK + 2 : 1 - regimeK;
+                var exponentAndFraction = ((uint)(scale & 3) << 30) |
+                    (((root << 27) & (topBit - 1)) >> 1);
+                var encoding = regime | (exponentAndFraction >> regimeLength);
+                magnitude = encoding >> 25;
+                if ((encoding & (1U << 24)) != 0 &&
+                    (remainder != 0 || (encoding & ((1U << 24) - 1)) != 0 ||
+                    (magnitude & 1) != 0))
                 {
-                    startingEstimate = (ushort)(temporaryEstimate + estimateMaskingBit);
-                    inputFractionWithHiddenBit -= temporaryEstimate;
-                    resultFractionBits += estimateMaskingBit;
+                    magnitude++;
                 }
-
-                inputFractionWithHiddenBit += inputFractionWithHiddenBit;
-                estimateMaskingBit >>= 1;
             }
 
-            var resultRegimeKValue = inputScaleFactor / (1 << MaximumExponentSize);
-            var resultExponentBits = inputScaleFactor % (1 << MaximumExponentSize);
-            if (resultExponentBits < 0)
-            {
-                resultRegimeKValue -= 1;
-                resultExponentBits += 1 << MaximumExponentSize;
-            }
-
-            return new Posit8E2(
-                AssemblePositBitsWithRounding(
-                    signBit: false,
-                    resultRegimeKValue,
-                    (byte)resultExponentBits,
-                    resultFractionBits),
-                fromBitMask: true);
+            return new Posit8E2((byte)magnitude, fromBitMask: true);
         }
 
         #endregion
