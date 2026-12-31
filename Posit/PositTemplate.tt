@@ -1004,6 +1004,9 @@ else
 }
 #>
 
+<# if (maximumExponentSize == 2) { #>
+<#= GenerateQuireProduct(positStructName, positSize) #>
+<# } else { #>
         public static Quire MultiplyIntoQuire(<#= positStructName #> left, <#= positStructName #> right)
         {
             if (left.IsZero() || right.IsZero()) return new Quire((ushort)QuireSize);
@@ -1046,6 +1049,7 @@ else
 
             return resultSignBit ? (~resultQuire) + 1 : resultQuire;
         }
+<# } #>
 
         #endregion
 
@@ -1216,7 +1220,7 @@ if (maximumExponentSize > 0)
 <# if (maximumExponentSize == 2) { #>
 <#= GenerateFmmMember(positStructName, underlyingStructName, positSize) #>
 
-<# } #>
+<# WriteFusedMembers(positStructName); } else { #>
         public static <#= positStructName #> FusedSum(<#= positStructName #>[] posits)
         {
             var resultQuire = new Quire((ushort)QuireSize);
@@ -1321,6 +1325,7 @@ if (maximumExponentSize > 0)
 
             return FusedDotProduct(positArray1, positArray2);
         }
+<# } #>
         #endregion
 
         #region Arithmetic Operators
@@ -1965,11 +1970,114 @@ namespace Lombiq.Arithmetics
 <#= GenerateQuireConstructor("Posit32", "uint", 32) #>
 
 <#= GenerateToQuire("Posit32", 32) #>
+
+<#= GenerateQuireProduct("Posit32", 32) #>
+
+<# WriteFusedMembers("Posit32"); #>
     }
 }
 <#
 templateFileManager.Process();
 #><#+
+string GenerateQuireProduct(string type, int size)
+{
+    var word = new E2Word(size, 64);
+    var code = new StringBuilder();
+    var partial = type == "Posit32" ? " partial" : "";
+    code.AppendLine("        /// <summary>Returns the exact product in quire units, including minPos squared.</summary>");
+    code.AppendLine("        public static" + partial + " Quire MultiplyIntoQuire(" + type + " left, " + type + " right)");
+    code.AppendLine(@"        {
+            const ulong topBit = 1UL << 63;
+            var result = new Quire((ushort)QuireSize);
+            var leftBits = left.PositBits;
+            var rightBits = right.PositBits;
+            if (leftBits == NaRBitMask || rightBits == NaRBitMask)
+            {
+                result.Segments[(QuireSize / 64) - 1] = topBit;
+                return result;
+            }
+
+            if (leftBits == 0 || rightBits == 0) return result;
+
+            var leftNegative = (leftBits & SignBitMask) != 0;
+            var rightNegative = (rightBits & SignBitMask) != 0;
+            ulong a = leftNegative ? GetTwosComplement(leftBits) : leftBits;
+            ulong b = rightNegative ? GetTwosComplement(rightBits) : rightBits;");
+    AppendE2OperandDecoding(code, word, "a");
+    AppendE2OperandDecoding(code, word, "b");
+    code.Append(@"            // Each hidden bit is at Size - 2, so the product fits in 62 bits. Every posit is
+            // a multiple of minPos: a right shift (at most 60) discards only padding zeros.
+            var product = aSignificand * bSignificand;
+            var shift = QuireFractionSize + aScale + bScale - (2 * (Size - 2));
+            if (shift < 0)
+            {
+                product >>= -shift;
+                shift = 0;
+            }
+
+            var index = shift >> 6;
+            var offset = shift & 63;
+            result.Segments[index] = product << offset;
+            if (offset + (2 * (Size - 1)) > 64)
+            {
+                result.Segments[index + 1] = product >> (64 - offset);
+            }
+
+            return leftNegative != rightNegative ? -result : result;
+        }");
+    return code.ToString();
+}
+
+void WriteFusedMembers(string type)
+{
+    var modifier = type == "Posit32" ? "partial " : "";
+#>
+        /// <summary>Returns accumulator + left * right exactly, or NaR on overflow or any NaR input.</summary>
+        public static Quire QuireMultiplyAdd(Quire accumulator, <#= type #> left, <#= type #> right) =>
+            accumulator + MultiplyIntoQuire(left, right);
+
+        /// <summary>Returns accumulator - left * right exactly, or NaR on overflow or any NaR input.</summary>
+        public static Quire QuireMultiplySubtract(Quire accumulator, <#= type #> left, <#= type #> right) =>
+            accumulator - MultiplyIntoQuire(left, right);
+
+        public static <#= modifier #><#= type #> FusedSum(<#= type #>[] posits) =>
+            new <#= type #>(FusedSum(posits, new Quire((ushort)QuireSize)));
+
+        public static <#= modifier #>Quire FusedSum(<#= type #>[] posits, Quire startingValue)
+        {
+            // Even an empty chunk must validate the width and return independent storage.
+            if (posits.Length == 0) return startingValue + new Quire((ushort)QuireSize);
+
+            // Hastlayer writes class parameters back to callers. Start with an independent result.
+            var sum = startingValue + (Quire)posits[0];
+            for (var i = 1; i < posits.Length; i++) sum += (Quire)posits[i];
+            return sum;
+        }
+
+        public static <#= modifier #><#= type #> FusedDotProduct(<#= type #>[] positArray1, <#= type #>[] positArray2)
+        {
+            if (positArray1.Length != positArray2.Length) return new <#= type #>(NaRBitMask, fromBitMask: true);
+
+            var sum = new Quire((ushort)QuireSize);
+            for (var i = 0; i < positArray1.Length; i++)
+            {
+                sum = QuireMultiplyAdd(sum, positArray1[i], positArray2[i]);
+            }
+
+            return new <#= type #>(sum);
+        }
+
+        public static <#= modifier #><#= type #> FusedMultiplyAdd(<#= type #> a, <#= type #> b, <#= type #> c) =>
+            new <#= type #>(QuireMultiplyAdd((Quire)c, a, b));
+
+        public static <#= modifier #><#= type #> FusedAddMultiply(<#= type #> a, <#= type #> b, <#= type #> c) =>
+            new <#= type #>(QuireMultiplyAdd(MultiplyIntoQuire(a, c), b, c));
+
+        public static <#= modifier #><#= type #> FusedMultiplyMultiplySubtract(<#= type #> a, <#= type #> b, <#= type #> c, <#= type #> d) =>
+            new <#= type #>(QuireMultiplySubtract(MultiplyIntoQuire(a, b), c, d));
+<#+
+}
+
 string GenerateQuireConstructor(string type, string storage, int size)
 {
     var code = new StringBuilder();

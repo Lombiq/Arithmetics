@@ -302,35 +302,7 @@ public readonly partial struct Posit32 : IComparable, IConvertible, IFormattable
     public static short CalculateScaleFactor(sbyte regimeKValue, uint exponentValue, byte maximumExponentSize) =>
         (short)((regimeKValue * (1 << maximumExponentSize)) + exponentValue);
 
-    public static Quire MultiplyIntoQuire(Posit32 left, Posit32 right)
-    {
-        if (left.IsZero() || right.IsZero()) return new Quire((ushort)QuireSize);
-        if (left.IsNaN() || right.IsNaN()) return new Quire(1, (ushort)QuireSize) << (QuireSize - 1);
-        var leftIsPositive = left.IsPositive();
-        var rightIsPositive = right.IsPositive();
-        var resultSignBit = leftIsPositive != rightIsPositive;
-
-        left = Abs(left);
-        right = Abs(right);
-        var leftFractionSize = left.FractionSizeWithoutSignCheck();
-        var rightFractionSize = right.FractionSizeWithoutSignCheck();
-
-        var longResultFractionBits = left.FractionWithHiddenBitWithoutSignCheck() *
-            (ulong)right.FractionWithHiddenBitWithoutSignCheck();
-        var fractionSizeChange = GetMostSignificantOnePosition(longResultFractionBits) - (leftFractionSize + rightFractionSize + 1);
-        var scaleFactor =
-            CalculateScaleFactor(left.GetRegimeKValue(), left.GetExponentValue(), MaximumExponentSize) +
-            CalculateScaleFactor(right.GetRegimeKValue(), right.GetExponentValue(), MaximumExponentSize);
-
-        scaleFactor += (int)fractionSizeChange;
-
-        var quireArray = new ulong[QuireSize / 64];
-        quireArray[0] = longResultFractionBits;
-        var resultQuire = new Quire(quireArray);
-        resultQuire <<= 240 - GetMostSignificantOnePosition(longResultFractionBits) + 1 + scaleFactor;
-
-        return !resultSignBit ? resultQuire : (~resultQuire) + 1;
-    }
+    public static partial Quire MultiplyIntoQuire(Posit32 left, Posit32 right);
 
     #endregion Helper methods for operations and conversions
 
@@ -398,87 +370,17 @@ public readonly partial struct Posit32 : IComparable, IConvertible, IFormattable
 
     #region Fused operations
 
-    public static Posit32 FusedSum(Posit32[] posits)
-    {
-        var resultQuire = new Quire((ushort)QuireSize);
+    public static partial Posit32 FusedSum(Posit32[] posits);
 
-        for (var i = 0; i < posits.Length; i++)
-        {
-            if (posits[i].IsNaN()) return posits[i];
-            resultQuire += (Quire)posits[i];
-        }
+    public static partial Quire FusedSum(Posit32[] posits, Quire startingValue);
 
-        return new Posit32(resultQuire);
-    }
+    public static partial Posit32 FusedDotProduct(Posit32[] positArray1, Posit32[] positArray2);
 
-    public static Quire FusedSum(Posit32[] posits, Quire startingValue)
-    {
-        var quireNaNMask = new Quire(1, (ushort)QuireSize) << (QuireSize - 1);
+    public static partial Posit32 FusedMultiplyAdd(Posit32 a, Posit32 b, Posit32 c);
 
-        if (startingValue == quireNaNMask) return quireNaNMask;
-        for (var i = 0; i < posits.Length; i++)
-        {
-            if (posits[i].IsNaN()) return quireNaNMask;
-            startingValue += (Quire)posits[i];
-        }
+    public static partial Posit32 FusedAddMultiply(Posit32 a, Posit32 b, Posit32 c);
 
-        return startingValue;
-    }
-
-    public static Posit32 FusedDotProduct(Posit32[] positArray1, Posit32[] positArray2)
-    {
-        if (positArray1.Length != positArray2.Length) return new Posit32(NaNBitMask, fromBitMask: true);
-
-        var resultQuire = new Quire((ushort)QuireSize);
-
-        for (var i = 0; i < positArray1.Length; i++)
-        {
-            if (positArray1[i].IsNaN()) return positArray1[i];
-            if (positArray2[i].IsNaN()) return positArray2[i];
-            resultQuire += MultiplyIntoQuire(positArray1[i], positArray2[i]);
-        }
-
-        return new Posit32(resultQuire);
-    }
-
-    public static Posit32 FusedMultiplyAdd(Posit32 a, Posit32 b, Posit32 c)
-    {
-        var positArray1 = new Posit32[2];
-        var positArray2 = new Posit32[2];
-
-        positArray1[0] = a;
-        positArray1[1] = new Posit32(1);
-        positArray2[0] = b;
-        positArray2[1] = c;
-
-        return FusedDotProduct(positArray1, positArray2);
-    }
-
-    public static Posit32 FusedAddMultiply(Posit32 a, Posit32 b, Posit32 c)
-    {
-        var positArray1 = new Posit32[2];
-        var positArray2 = new Posit32[2];
-
-        positArray1[0] = a;
-        positArray1[1] = b;
-        positArray2[0] = c;
-        positArray2[1] = c;
-
-        return FusedDotProduct(positArray1, positArray2);
-    }
-
-    public static Posit32 FusedMultiplyMultiplySubtract(Posit32 a, Posit32 b, Posit32 c, Posit32 d)
-    {
-        var positArray1 = new Posit32[2];
-        var positArray2 = new Posit32[2];
-
-        positArray1[0] = a;
-        positArray1[1] = -c;
-        positArray2[0] = b;
-        positArray2[1] = d;
-
-        return FusedDotProduct(positArray1, positArray2);
-    }
+    public static partial Posit32 FusedMultiplyMultiplySubtract(Posit32 a, Posit32 b, Posit32 c, Posit32 d);
 
     #endregion Fused operations
 

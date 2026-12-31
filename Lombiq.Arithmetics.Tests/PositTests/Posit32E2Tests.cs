@@ -87,6 +87,158 @@ namespace Lombiq.Arithmetics.Tests
                 ]).PositBits);
 
         [Fact]
+        public void Posit32E2ProductsAndFusionMatchExactIntegers()
+        {
+            const int size = 32;
+            foreach (var (raw, first, second, third, fourth) in PositQuireReference.FusedInputs(size))
+            {
+                var expected = PositQuireReference.FusedResults(size, raw, first, second, third, fourth);
+                var limbs = PositQuireReference.Segments(raw, size);
+                var q = new Quire(limbs);
+                var a = new Posit32E2((uint)first, fromBitMask: true);
+                var b = new Posit32E2((uint)second, fromBitMask: true);
+                var c = new Posit32E2((uint)third, fromBitMask: true);
+                var d = new Posit32E2((uint)fourth, fromBitMask: true);
+                Check(expected.Product, Posit32E2.MultiplyIntoQuire(a, b));
+                Check(expected.Add, Posit32E2.QuireMultiplyAdd(q, a, b));
+                Check(expected.Subtract, Posit32E2.QuireMultiplySubtract(q, a, b));
+                Check(expected.Sum, Posit32E2.FusedSum([a, c], q));
+                Xunit.Assert.True(System.MemoryExtensions.SequenceEqual<ulong>(limbs, q.Segments));
+                Xunit.Assert.Equal(expected.Rounded[0], Posit32E2.FusedSum([a, c]).PositBits);
+                Xunit.Assert.Equal(expected.Rounded[1], Posit32E2.FusedDotProduct([a, c], [b, d]).PositBits);
+                Xunit.Assert.Equal(expected.Rounded[2], Posit32E2.FusedMultiplyAdd(a, b, c).PositBits);
+                Xunit.Assert.Equal(expected.Rounded[3], Posit32E2.FusedAddMultiply(a, b, c).PositBits);
+                Xunit.Assert.Equal(expected.Rounded[4], Posit32E2.FusedMultiplyMultiplySubtract(a, b, c, d).PositBits);
+
+                void Check(System.Numerics.BigInteger value, Quire result)
+                {
+                    Xunit.Assert.Equal(16 * size, result.Size);
+                    Xunit.Assert.NotSame(q.Segments, result.Segments);
+                    Xunit.Assert.True(System.MemoryExtensions.SequenceEqual<ulong>(PositQuireReference.Segments(value, size), result.Segments));
+                }
+            }
+        }
+
+        [Fact]
+        public void Posit32E2ReductionsPreserveResidualsAcrossChunks()
+        {
+            var min = new Posit32E2(1, fromBitMask: true);
+            var max = new Posit32E2((uint)(Posit32E2.NaRBitMask - 1), fromBitMask: true);
+            var q = (Quire)max;
+            var partial = Posit32E2.FusedSum([min], q);
+            var empty = Posit32E2.FusedSum([], partial);
+            Xunit.Assert.NotSame(partial.Segments, empty.Segments);
+            Xunit.Assert.Equal(min, new Posit32E2(Posit32E2.FusedSum([-max], empty)));
+            Xunit.Assert.Equal(min, Posit32E2.FusedSum([max, -max, min]));
+            Xunit.Assert.Equal(min, Posit32E2.FusedDotProduct([max, min, -max], [max, min, max]));
+            Xunit.Assert.Equal(min, Posit32E2.FusedDotProduct([-max, max, min], [max, max, min]));
+            var product = Posit32E2.MultiplyIntoQuire(max, max);
+            var stream = Posit32E2.QuireMultiplyAdd(product, min, min);
+            var residual = Posit32E2.QuireMultiplySubtract(stream, max, max);
+            Xunit.Assert.Equal(PositQuireReference.Segments(1, 32), residual.Segments);
+            var last = new Quire(PositQuireReference.Segments(-PositQuireReference.NaR(32) - 1, 32));
+            var overflow = Posit32E2.QuireMultiplyAdd(last, min, min);
+            Xunit.Assert.True(new Posit32E2(Posit32E2.QuireMultiplySubtract(overflow, min, min)).IsNaR());
+            Xunit.Assert.Equal(default, Posit32E2.FusedSum([]));
+            Xunit.Assert.Equal(default, Posit32E2.FusedDotProduct([], []));
+            Xunit.Assert.True(Posit32E2.FusedDotProduct([min], []).IsNaR());
+            Xunit.Assert.True(Posit32E2.FusedDotProduct([], [min]).IsNaR());
+            var wrong = new Quire(64);
+            Xunit.Assert.Throws<System.ArgumentException>(() => Posit32E2.FusedSum([], wrong));
+            Xunit.Assert.Throws<System.ArgumentException>(() => Posit32E2.QuireMultiplyAdd(wrong, min, max));
+            Xunit.Assert.Throws<System.ArgumentException>(() => Posit32E2.QuireMultiplySubtract(wrong, min, max));
+        }
+
+        [Fact]
+        public void Posit32E2FusionAvoidsIntermediateClamps()
+        {
+            var min = new Posit32E2(1, fromBitMask: true);
+            var max = new Posit32E2((uint)(Posit32E2.NaRBitMask - 1), fromBitMask: true);
+            var one = new Posit32E2(1);
+            Xunit.Assert.Equal(default, (max * max) - max);
+            Xunit.Assert.Equal(max, Posit32E2.FusedMultiplyAdd(max, max, -max));
+            Xunit.Assert.Equal(max, Posit32E2.FusedMultiplyMultiplySubtract(max, max, max, one));
+            Xunit.Assert.Equal(one, (max + max) * min);
+            Xunit.Assert.Equal(new Posit32E2(2), Posit32E2.FusedAddMultiply(max, max, min));
+        }
+
+        [Fact]
+        public void Posit32ProductsAndFusionMatchExactIntegers()
+        {
+            const int size = 32;
+            foreach (var (raw, first, second, third, fourth) in PositQuireReference.FusedInputs(size))
+            {
+                var expected = PositQuireReference.FusedResults(size, raw, first, second, third, fourth);
+                var limbs = PositQuireReference.Segments(raw, size);
+                var q = new Quire(limbs);
+                var a = new Posit32((uint)first, fromBitMask: true);
+                var b = new Posit32((uint)second, fromBitMask: true);
+                var c = new Posit32((uint)third, fromBitMask: true);
+                var d = new Posit32((uint)fourth, fromBitMask: true);
+                Check(expected.Product, Posit32.MultiplyIntoQuire(a, b));
+                Check(expected.Add, Posit32.QuireMultiplyAdd(q, a, b));
+                Check(expected.Subtract, Posit32.QuireMultiplySubtract(q, a, b));
+                Check(expected.Sum, Posit32.FusedSum([a, c], q));
+                Xunit.Assert.True(System.MemoryExtensions.SequenceEqual<ulong>(limbs, q.Segments));
+                Xunit.Assert.Equal(expected.Rounded[0], Posit32.FusedSum([a, c]).PositBits);
+                Xunit.Assert.Equal(expected.Rounded[1], Posit32.FusedDotProduct([a, c], [b, d]).PositBits);
+                Xunit.Assert.Equal(expected.Rounded[2], Posit32.FusedMultiplyAdd(a, b, c).PositBits);
+                Xunit.Assert.Equal(expected.Rounded[3], Posit32.FusedAddMultiply(a, b, c).PositBits);
+                Xunit.Assert.Equal(expected.Rounded[4], Posit32.FusedMultiplyMultiplySubtract(a, b, c, d).PositBits);
+
+                void Check(System.Numerics.BigInteger value, Quire result)
+                {
+                    Xunit.Assert.Equal(16 * size, result.Size);
+                    Xunit.Assert.NotSame(q.Segments, result.Segments);
+                    Xunit.Assert.True(System.MemoryExtensions.SequenceEqual<ulong>(PositQuireReference.Segments(value, size), result.Segments));
+                }
+            }
+        }
+
+        [Fact]
+        public void Posit32ReductionsPreserveResidualsAcrossChunks()
+        {
+            var min = new Posit32(1, fromBitMask: true);
+            var max = new Posit32((uint)(Posit32.NaRBitMask - 1), fromBitMask: true);
+            var q = (Quire)max;
+            var partial = Posit32.FusedSum([min], q);
+            var empty = Posit32.FusedSum([], partial);
+            Xunit.Assert.NotSame(partial.Segments, empty.Segments);
+            Xunit.Assert.Equal(min, new Posit32(Posit32.FusedSum([-max], empty)));
+            Xunit.Assert.Equal(min, Posit32.FusedSum([max, -max, min]));
+            Xunit.Assert.Equal(min, Posit32.FusedDotProduct([max, min, -max], [max, min, max]));
+            Xunit.Assert.Equal(min, Posit32.FusedDotProduct([-max, max, min], [max, max, min]));
+            var product = Posit32.MultiplyIntoQuire(max, max);
+            var stream = Posit32.QuireMultiplyAdd(product, min, min);
+            var residual = Posit32.QuireMultiplySubtract(stream, max, max);
+            Xunit.Assert.Equal(PositQuireReference.Segments(1, 32), residual.Segments);
+            var last = new Quire(PositQuireReference.Segments(-PositQuireReference.NaR(32) - 1, 32));
+            var overflow = Posit32.QuireMultiplyAdd(last, min, min);
+            Xunit.Assert.True(new Posit32(Posit32.QuireMultiplySubtract(overflow, min, min)).IsNaR());
+            Xunit.Assert.Equal(default, Posit32.FusedSum([]));
+            Xunit.Assert.Equal(default, Posit32.FusedDotProduct([], []));
+            Xunit.Assert.True(Posit32.FusedDotProduct([min], []).IsNaR());
+            Xunit.Assert.True(Posit32.FusedDotProduct([], [min]).IsNaR());
+            var wrong = new Quire(64);
+            Xunit.Assert.Throws<System.ArgumentException>(() => Posit32.FusedSum([], wrong));
+            Xunit.Assert.Throws<System.ArgumentException>(() => Posit32.QuireMultiplyAdd(wrong, min, max));
+            Xunit.Assert.Throws<System.ArgumentException>(() => Posit32.QuireMultiplySubtract(wrong, min, max));
+        }
+
+        [Fact]
+        public void Posit32FusionAvoidsIntermediateClamps()
+        {
+            var min = new Posit32(1, fromBitMask: true);
+            var max = new Posit32((uint)(Posit32.NaRBitMask - 1), fromBitMask: true);
+            var one = new Posit32(1);
+            Xunit.Assert.Equal(default, (max * max) - max);
+            Xunit.Assert.Equal(max, Posit32.FusedMultiplyAdd(max, max, -max));
+            Xunit.Assert.Equal(max, Posit32.FusedMultiplyMultiplySubtract(max, max, max, one));
+            Xunit.Assert.Equal(one, (max + max) * min);
+            Xunit.Assert.Equal(new Posit32(2), Posit32.FusedAddMultiply(max, max, min));
+        }
+
+        [Fact]
         public void UnaryOperationsPreserveParameterizedFormats()
         {
             var zero = new Posit32E2(0, fromBitMask: true);

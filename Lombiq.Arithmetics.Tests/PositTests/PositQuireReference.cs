@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 
 namespace Lombiq.Arithmetics.Tests;
@@ -29,6 +30,90 @@ internal static class PositQuireReference
         }
 
         return segments;
+    }
+
+    public static (BigInteger Product, BigInteger Add, BigInteger Subtract, BigInteger Sum, uint[] Rounded)
+        FusedResults(int size, BigInteger q, uint a, uint b, uint c, uint d)
+    {
+        var nar = NaR(size);
+        var x = ToQuire(a, size);
+        var y = ToQuire(b, size);
+        var z = ToQuire(c, size);
+        var w = ToQuire(d, size);
+        var product = Multiply(x, y);
+        var other = Multiply(z, w);
+        return (
+            product,
+            Add(q, product),
+            Add(q, product, subtract: true),
+            Add(Add(q, x), z),
+            [
+                ToPosit(Add(x, z), size),
+                ToPosit(Add(product, other), size),
+                ToPosit(Add(product, z), size),
+                ToPosit(Multiply(Add(x, y), z), size),
+                ToPosit(Add(product, other, subtract: true), size),
+            ]);
+
+        // Remove one copy of the common fixed-point scale. Multiples of minPos divide exactly.
+        BigInteger Multiply(BigInteger left, BigInteger right) =>
+            left == nar || right == nar ? nar : (left * right) >> ((8 * size) - 16);
+
+        BigInteger Add(BigInteger left, BigInteger right, bool subtract = false)
+        {
+            var exact = subtract ? left - right : left + right;
+            return left == nar || right == nar || BigInteger.Abs(exact) >= -nar ? nar : exact;
+        }
+    }
+
+    public static IEnumerable<(BigInteger Q, uint A, uint B, uint C, uint D)> FusedInputs(int size)
+    {
+        var sign = 1U << (size - 1);
+        var max = sign - 1;
+        var one = sign >> 1;
+        var nar = NaR(size);
+        var largest = ToQuire(max, size);
+        var square = BigInteger.One << ((16 * size) - 32);
+        foreach (var direction in new[] { -1, 1 })
+        {
+            var extreme = direction > 0 ? max : sign + 1;
+            for (var remaining = 1; remaining <= 2; remaining++)
+            {
+                yield return (direction * (-nar - (remaining * square)), extreme, max, extreme, max);
+                yield return (direction * (-nar - (remaining * square)), extreme, sign + 1, extreme, max);
+                yield return (direction * (-nar - (remaining * largest)), extreme, one, 0, 0);
+            }
+
+            yield return (direction * (-nar - 1), 1, 1, 0, 0);
+            yield return (direction * (-nar - 1), max, max, sign + 1, max);
+            yield return (direction * (largest - 1), max, one, 1, 1);
+        }
+
+        yield return (nar, 1, 1, 1, 1);
+        uint[] special = [0, sign, 1, max, one, sign + 1];
+        foreach (var (a, b) in PositMultiplicationReference.AllPairs(special))
+        {
+            foreach (var (c, d) in PositMultiplicationReference.AllPairs(special)) yield return (0, a, b, c, d);
+        }
+
+        foreach (var (a, b, _) in PositMultiplicationReference.TiePairs(size, 20))
+        {
+            // Exact U1 and one quire unit on either side, via dot and product difference.
+            yield return (0, a, b, 0, 0);
+            yield return (0, a, b, 1, 1);
+        }
+
+        foreach (var (a, b) in PositMultiplicationReference.CorePairs(size))
+        {
+            yield return (1, a, b, PositAdditionReference.NegateBits(a, size), b);
+        }
+
+        foreach (var pairs in PositMultiplicationReference.SeededPairs(size, countPerKind: 4096).Chunk(2))
+        {
+            var (a, b) = pairs[0];
+            var (c, d) = pairs[1];
+            yield return (ToQuire(d, size), a, b, c, d);
+        }
     }
 
     public static BigInteger[] ArithmeticResults(BigInteger a, BigInteger b, uint bits, int size)

@@ -1013,33 +1013,74 @@ namespace Lombiq.Arithmetics
         public static short CalculateScaleFactor(sbyte regimeKValue, uint exponentValue, byte maximumExponentSize) =>
             (short)((regimeKValue * (1 << maximumExponentSize)) + exponentValue);
 
+        /// <summary>Returns the exact product in quire units, including minPos squared.</summary>
         public static Quire MultiplyIntoQuire(Posit32E2 left, Posit32E2 right)
         {
-            if (left.IsZero() || right.IsZero()) return new Quire((ushort)QuireSize);
-            if (left.IsNaN() || right.IsNaN()) return new Quire(1, (ushort)QuireSize) << (QuireSize - 1);
-            var leftIsPositive = left.IsPositive();
-            var rightIsPositive = right.IsPositive();
-            var resultSignBit = leftIsPositive != rightIsPositive;
+            const ulong topBit = 1UL << 63;
+            var result = new Quire((ushort)QuireSize);
+            var leftBits = left.PositBits;
+            var rightBits = right.PositBits;
+            if (leftBits == NaRBitMask || rightBits == NaRBitMask)
+            {
+                result.Segments[(QuireSize / 64) - 1] = topBit;
+                return result;
+            }
 
-            left = Abs(left);
-            right = Abs(right);
-            var leftFractionSize = left.FractionSizeWithoutSignCheck();
-            var rightFractionSize = right.FractionSizeWithoutSignCheck();
+            if (leftBits == 0 || rightBits == 0) return result;
 
-            var longResultFractionBits = (ulong)(left.FractionWithHiddenBitWithoutSignCheck() *
-                (ulong)right.FractionWithHiddenBitWithoutSignCheck());
-            var fractionSizeChange = PositHelper.GetMostSignificantOnePosition(longResultFractionBits) - (leftFractionSize + rightFractionSize + 1);
-            var scaleFactor =
-                CalculateScaleFactor(left.GetRegimeKValue(), left.GetExponentValue(), MaximumExponentSize)
-                    + CalculateScaleFactor(right.GetRegimeKValue(), right.GetExponentValue(), MaximumExponentSize);
-            scaleFactor += (int)fractionSizeChange;
+            var leftNegative = (leftBits & SignBitMask) != 0;
+            var rightNegative = (rightBits & SignBitMask) != 0;
+            ulong a = leftNegative ? GetTwosComplement(leftBits) : leftBits;
+            ulong b = rightNegative ? GetTwosComplement(rightBits) : rightBits;
+            var aAligned = a << 33;
+            var aRegimeIsPositive = aAligned >= topBit;
+            var aRunProbe = aRegimeIsPositive ? ~aAligned : aAligned;
+            var aRunLength = 0;
+            while (aRunProbe < topBit)
+            {
+                aRunProbe <<= 1;
+                aRunLength++;
+            }
 
-            var quireArray = new ulong[QuireSize / 64];
-            quireArray[0] = longResultFractionBits;
-            var resultQuire = new Quire(quireArray);
-            resultQuire <<= QuireFractionSize - PositHelper.GetMostSignificantOnePosition(longResultFractionBits) + 1 + scaleFactor;
+            var aRest = aAligned << (aRunLength + 1);
+            var aScale = ((aRegimeIsPositive ? aRunLength - 1 : -aRunLength) << 2) +
+                (int)(aRest >> 62);
+            var aSignificand = (1UL << 30) | ((aRest << 2) >> 34);
 
-            return resultSignBit ? (~resultQuire) + 1 : resultQuire;
+            var bAligned = b << 33;
+            var bRegimeIsPositive = bAligned >= topBit;
+            var bRunProbe = bRegimeIsPositive ? ~bAligned : bAligned;
+            var bRunLength = 0;
+            while (bRunProbe < topBit)
+            {
+                bRunProbe <<= 1;
+                bRunLength++;
+            }
+
+            var bRest = bAligned << (bRunLength + 1);
+            var bScale = ((bRegimeIsPositive ? bRunLength - 1 : -bRunLength) << 2) +
+                (int)(bRest >> 62);
+            var bSignificand = (1UL << 30) | ((bRest << 2) >> 34);
+
+            // Each hidden bit is at Size - 2, so the product fits in 62 bits. Every posit is
+            // a multiple of minPos: a right shift (at most 60) discards only padding zeros.
+            var product = aSignificand * bSignificand;
+            var shift = QuireFractionSize + aScale + bScale - (2 * (Size - 2));
+            if (shift < 0)
+            {
+                product >>= -shift;
+                shift = 0;
+            }
+
+            var index = shift >> 6;
+            var offset = shift & 63;
+            result.Segments[index] = product << offset;
+            if (offset + (2 * (Size - 1)) > 64)
+            {
+                result.Segments[index + 1] = product >> (64 - offset);
+            }
+
+            return leftNegative != rightNegative ? -result : result;
         }
 
         #endregion
@@ -1392,110 +1433,49 @@ namespace Lombiq.Arithmetics
             return new Posit32E2(resultBits, fromBitMask: true);
         }
 
-        public static Posit32E2 FusedSum(Posit32E2[] posits)
-        {
-            var resultQuire = new Quire((ushort)QuireSize);
+        /// <summary>Returns accumulator + left * right exactly, or NaR on overflow or any NaR input.</summary>
+        public static Quire QuireMultiplyAdd(Quire accumulator, Posit32E2 left, Posit32E2 right) =>
+            accumulator + MultiplyIntoQuire(left, right);
 
-            for (var i = 0; i < posits.Length; i++)
-            {
-                if (posits[i].IsNaN())
-                {
-                    return posits[i];
-                }
+        /// <summary>Returns accumulator - left * right exactly, or NaR on overflow or any NaR input.</summary>
+        public static Quire QuireMultiplySubtract(Quire accumulator, Posit32E2 left, Posit32E2 right) =>
+            accumulator - MultiplyIntoQuire(left, right);
 
-                resultQuire += (Quire)posits[i];
-            }
-
-            return new Posit32E2(resultQuire);
-        }
+        public static Posit32E2 FusedSum(Posit32E2[] posits) =>
+            new Posit32E2(FusedSum(posits, new Quire((ushort)QuireSize)));
 
         public static Quire FusedSum(Posit32E2[] posits, Quire startingValue)
         {
-            var quireNaNMask = new Quire(1, (ushort)QuireSize) << (QuireSize - 1);
+            // Even an empty chunk must validate the width and return independent storage.
+            if (posits.Length == 0) return startingValue + new Quire((ushort)QuireSize);
 
-            if (startingValue == quireNaNMask)
-            {
-                return quireNaNMask;
-            }
-
-            for (var i = 0; i < posits.Length; i++)
-            {
-                if (posits[i].IsNaN())
-                {
-                    return quireNaNMask;
-                }
-
-                startingValue += (Quire)posits[i];
-            }
-
-            return startingValue;
+            // Hastlayer writes class parameters back to callers. Start with an independent result.
+            var sum = startingValue + (Quire)posits[0];
+            for (var i = 1; i < posits.Length; i++) sum += (Quire)posits[i];
+            return sum;
         }
 
         public static Posit32E2 FusedDotProduct(Posit32E2[] positArray1, Posit32E2[] positArray2)
         {
-            if (positArray1.Length != positArray2.Length)
-            {
-                return new Posit32E2(NaNBitMask, fromBitMask: true);
-            }
+            if (positArray1.Length != positArray2.Length) return new Posit32E2(NaRBitMask, fromBitMask: true);
 
-            var resultQuire = new Quire((ushort)QuireSize);
-
+            var sum = new Quire((ushort)QuireSize);
             for (var i = 0; i < positArray1.Length; i++)
             {
-                if (positArray1[i].IsNaN())
-                {
-                    return positArray1[i];
-                }
-
-                if (positArray2[i].IsNaN())
-                {
-                    return positArray2[i];
-                }
-
-                resultQuire += MultiplyIntoQuire(positArray1[i], positArray2[i]);
+                sum = QuireMultiplyAdd(sum, positArray1[i], positArray2[i]);
             }
 
-            return new Posit32E2(resultQuire);
+            return new Posit32E2(sum);
         }
 
-        public static Posit32E2 FusedMultiplyAdd(Posit32E2 a, Posit32E2 b, Posit32E2 c)
-        {
-            var positArray1 = new Posit32E2[2];
-            var positArray2 = new Posit32E2[2];
+        public static Posit32E2 FusedMultiplyAdd(Posit32E2 a, Posit32E2 b, Posit32E2 c) =>
+            new Posit32E2(QuireMultiplyAdd((Quire)c, a, b));
 
-            positArray1[0] = a;
-            positArray1[1] = new Posit32E2(1);
-            positArray2[0] = b;
-            positArray2[1] = c;
+        public static Posit32E2 FusedAddMultiply(Posit32E2 a, Posit32E2 b, Posit32E2 c) =>
+            new Posit32E2(QuireMultiplyAdd(MultiplyIntoQuire(a, c), b, c));
 
-            return FusedDotProduct(positArray1, positArray2);
-        }
-
-        public static Posit32E2 FusedAddMultiply(Posit32E2 a, Posit32E2 b, Posit32E2 c)
-        {
-            var positArray1 = new Posit32E2[2];
-            var positArray2 = new Posit32E2[2];
-
-            positArray1[0] = a;
-            positArray1[1] = b;
-            positArray2[0] = c;
-            positArray2[1] = c;
-
-            return FusedDotProduct(positArray1, positArray2);
-        }
-
-        public static Posit32E2 FusedMultiplyMultiplySubtract(Posit32E2 a, Posit32E2 b, Posit32E2 c, Posit32E2 d)
-        {
-            var positArray1 = new Posit32E2[2];
-            var positArray2 = new Posit32E2[2];
-
-            positArray1[0] = a;
-            positArray1[1] = -c;
-            positArray2[0] = b;
-            positArray2[1] = d;
-
-            return FusedDotProduct(positArray1, positArray2);
-        }
+        public static Posit32E2 FusedMultiplyMultiplySubtract(Posit32E2 a, Posit32E2 b, Posit32E2 c, Posit32E2 d) =>
+            new Posit32E2(QuireMultiplySubtract(MultiplyIntoQuire(a, b), c, d));
         #endregion
 
         #region Arithmetic Operators

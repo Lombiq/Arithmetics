@@ -104,7 +104,7 @@ the magnitude with carry and retains the highest nonzero limb, its predecessor a
 At most 63 shifts normalize this pair. The leading 32 bits suffice through the appended-one boundary; all lower
 bits contribute to the tie decision. This fixes lost low bits, negative scale handling and the former zero result
 for a one-unit residual: nonzero underflow yields signed minPos, and finite overflow yields signed maxPos.
-These conversion guarantees do not certify fused helpers or non-E2 extensions.
+These guarantees do not apply to non-E2 extensions.
 
 For Hastlayer, transform the two `PositQuireConversionCalculator` methods for **one** precision together, fixing
 `Quire.Segments` to the corresponding length above. Cell 0 is the raw posit and cells 1 onward are the quire in
@@ -133,6 +133,36 @@ Cell 0 holds the raw posit `p`. Consecutive quire blocks of 4/8/16 low-first 32-
 `q`, `r` and outputs `-q`, `Abs(q)`, `q + r`, `q - r`, `q + p`, `q - p`. At 32 bits two extra blocks repeat
 the last two outputs using `Posit32`. Allocate 33/65/161 cells respectively. Width is fixed at transformation
 time, not supplied by the device caller.
+
+## Quire products and explicit fusion (2022 standard)
+
+On `Posit8E2`, `Posit16E2`, `Posit32E2` and `Posit32`, `MultiplyIntoQuire(a, b)` returns the exact product.
+`QuireMultiplyAdd(q, a, b)` and `QuireMultiplySubtract(q, a, b)` return `q + a*b` and `q - a*b` in new
+storage (section 5.11). For a streaming dot product, start with a zero quire of the matching width, assign
+`q = Posit32.QuireMultiplyAdd(q, a, b)` for each pair and round only at the end with `new Posit32(q)`.
+Use `q = Posit32.FusedSum(chunk, q)` for streaming sums. A wrong quire width throws `ArgumentException`,
+even for an empty chunk. NaR propagates (including the formerly zero `MultiplyIntoQuire(0, NaR)`); quire
+overflow produces sticky NaR. A finite product can be as small as one quire unit, not one posit unit.
+
+`FusedSum(x)`, `FusedDotProduct(x, y)`, `FusedMultiplyAdd(a, b, c)`, `FusedAddMultiply(a, b, c)` and
+`FusedMultiplyMultiplySubtract(a, b, c, d)` round the exact sum, dot product, `a*b+c`, `(a+b)*c` and
+`a*b-c*d` once (sections 4.1-4.3). Supply non-null arrays. Empty sums and empty dot products give zero;
+unequal dot lengths give NaR. Ordinary operators still round separately: `FusedAddMultiply(maxPos, maxPos,
+minPos)` gives 2, but `(maxPos + maxPos) * minPos` gives 1.
+
+In quire units, maxPos squared is `2^(16n-32)`. Starting at zero, **fewer than** `2^31` finite products
+fit in any order by the triangle inequality. Exactly `2^31` like-signed maximum products reach the reserved
+magnitude `2^(16n-1)`, just as `2^(4n+23)` maximum summands do. This follows section 4.2 and section 5.11
+footnote 13; the inclusive wording in section 3.2 cannot hold at the endpoint.
+
+For Hastlayer, use `PositQuireProductCalculator.CalculatePosit8/16/32E2/32` with the same fixed limb
+settings and inlining disabled as for additive arithmetic. Allocate 27/43/75 cells for 8/16/32 bits.
+Cells 0-3 hold raw `a,b,c,d`, cells 4-5 the unsigned lengths (0-2) of `[a,c]` and `[b,d]`. Unused
+vector elements count as zero. Cells 6-10 return the five rounded results in the order above. Starting
+at cell 11 are four low-word-first quire blocks: input `q`, `q+a*b`, `q-a*b`, and `q+sum`. Unequal or
+oversize lengths give NaR for the dot product; an oversize first vector also gives NaR for both sums.
+The scalar expressions always use all their arguments. Stream longer inputs via the unrounded quire
+results, not by adding rounded chunk results.
 
 ## Posit integer conversions (2022 standard)
 
@@ -238,8 +268,8 @@ nonzero product never becomes NaR or zero. Otherwise the literal appended-one bo
 even encoding.
 
 Every operator rounds at its source boundary: `(a * b) * c` rounds twice and is never reassociated or implicitly
-fused. Explicit fused operations and quire accumulation, such as `MultiplyIntoQuire` and `FusedDotProduct`, stay
-separate and are not certified here. The `int` operand overloads convert the integer first, then multiply once.
+fused. See [quire products and explicit fusion](#quire-products-and-explicit-fusion-2022-standard) for exact
+accumulation. The `int` operand overloads convert the integer first, then multiply once.
 
 All four types multiply through one template-generated, fixed-width, Hastlayer-compatible algorithm (`Posit32`
 delegates its existing `*` operator to it): a bounded `MultiplyBits` per width, built from the same operand decoding

@@ -1439,5 +1439,119 @@ namespace Lombiq.Arithmetics
 
         /// <summary>Subtracts the posit exactly from a matching quire without modifying it.</summary>
         public static Quire operator -(Quire left, Posit32 right) => left - (Quire)right;
+
+        /// <summary>Returns the exact product in quire units, including minPos squared.</summary>
+        public static partial Quire MultiplyIntoQuire(Posit32 left, Posit32 right)
+        {
+            const ulong topBit = 1UL << 63;
+            var result = new Quire((ushort)QuireSize);
+            var leftBits = left.PositBits;
+            var rightBits = right.PositBits;
+            if (leftBits == NaRBitMask || rightBits == NaRBitMask)
+            {
+                result.Segments[(QuireSize / 64) - 1] = topBit;
+                return result;
+            }
+
+            if (leftBits == 0 || rightBits == 0) return result;
+
+            var leftNegative = (leftBits & SignBitMask) != 0;
+            var rightNegative = (rightBits & SignBitMask) != 0;
+            ulong a = leftNegative ? GetTwosComplement(leftBits) : leftBits;
+            ulong b = rightNegative ? GetTwosComplement(rightBits) : rightBits;
+            var aAligned = a << 33;
+            var aRegimeIsPositive = aAligned >= topBit;
+            var aRunProbe = aRegimeIsPositive ? ~aAligned : aAligned;
+            var aRunLength = 0;
+            while (aRunProbe < topBit)
+            {
+                aRunProbe <<= 1;
+                aRunLength++;
+            }
+
+            var aRest = aAligned << (aRunLength + 1);
+            var aScale = ((aRegimeIsPositive ? aRunLength - 1 : -aRunLength) << 2) +
+                (int)(aRest >> 62);
+            var aSignificand = (1UL << 30) | ((aRest << 2) >> 34);
+
+            var bAligned = b << 33;
+            var bRegimeIsPositive = bAligned >= topBit;
+            var bRunProbe = bRegimeIsPositive ? ~bAligned : bAligned;
+            var bRunLength = 0;
+            while (bRunProbe < topBit)
+            {
+                bRunProbe <<= 1;
+                bRunLength++;
+            }
+
+            var bRest = bAligned << (bRunLength + 1);
+            var bScale = ((bRegimeIsPositive ? bRunLength - 1 : -bRunLength) << 2) +
+                (int)(bRest >> 62);
+            var bSignificand = (1UL << 30) | ((bRest << 2) >> 34);
+
+            // Each hidden bit is at Size - 2, so the product fits in 62 bits. Every posit is
+            // a multiple of minPos: a right shift (at most 60) discards only padding zeros.
+            var product = aSignificand * bSignificand;
+            var shift = QuireFractionSize + aScale + bScale - (2 * (Size - 2));
+            if (shift < 0)
+            {
+                product >>= -shift;
+                shift = 0;
+            }
+
+            var index = shift >> 6;
+            var offset = shift & 63;
+            result.Segments[index] = product << offset;
+            if (offset + (2 * (Size - 1)) > 64)
+            {
+                result.Segments[index + 1] = product >> (64 - offset);
+            }
+
+            return leftNegative != rightNegative ? -result : result;
+        }
+
+        /// <summary>Returns accumulator + left * right exactly, or NaR on overflow or any NaR input.</summary>
+        public static Quire QuireMultiplyAdd(Quire accumulator, Posit32 left, Posit32 right) =>
+            accumulator + MultiplyIntoQuire(left, right);
+
+        /// <summary>Returns accumulator - left * right exactly, or NaR on overflow or any NaR input.</summary>
+        public static Quire QuireMultiplySubtract(Quire accumulator, Posit32 left, Posit32 right) =>
+            accumulator - MultiplyIntoQuire(left, right);
+
+        public static partial Posit32 FusedSum(Posit32[] posits) =>
+            new Posit32(FusedSum(posits, new Quire((ushort)QuireSize)));
+
+        public static partial Quire FusedSum(Posit32[] posits, Quire startingValue)
+        {
+            // Even an empty chunk must validate the width and return independent storage.
+            if (posits.Length == 0) return startingValue + new Quire((ushort)QuireSize);
+
+            // Hastlayer writes class parameters back to callers. Start with an independent result.
+            var sum = startingValue + (Quire)posits[0];
+            for (var i = 1; i < posits.Length; i++) sum += (Quire)posits[i];
+            return sum;
+        }
+
+        public static partial Posit32 FusedDotProduct(Posit32[] positArray1, Posit32[] positArray2)
+        {
+            if (positArray1.Length != positArray2.Length) return new Posit32(NaRBitMask, fromBitMask: true);
+
+            var sum = new Quire((ushort)QuireSize);
+            for (var i = 0; i < positArray1.Length; i++)
+            {
+                sum = QuireMultiplyAdd(sum, positArray1[i], positArray2[i]);
+            }
+
+            return new Posit32(sum);
+        }
+
+        public static partial Posit32 FusedMultiplyAdd(Posit32 a, Posit32 b, Posit32 c) =>
+            new Posit32(QuireMultiplyAdd((Quire)c, a, b));
+
+        public static partial Posit32 FusedAddMultiply(Posit32 a, Posit32 b, Posit32 c) =>
+            new Posit32(QuireMultiplyAdd(MultiplyIntoQuire(a, c), b, c));
+
+        public static partial Posit32 FusedMultiplyMultiplySubtract(Posit32 a, Posit32 b, Posit32 c, Posit32 d) =>
+            new Posit32(QuireMultiplySubtract(MultiplyIntoQuire(a, b), c, d));
     }
 }
