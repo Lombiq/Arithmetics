@@ -298,5 +298,35 @@ namespace Lombiq.Arithmetics
 
         // floor(2^62 * log2(10)). See PositExp10Tests for the enclosing powers of two.
         public const ulong Log2Ten = 0xD49A784BCD1B8AFEUL;
+
+        // Extract log2(m) in Q63 for a Q63 significand in [1, 2). Each normalized square
+        // emits one bit. Ticket 24 bounds the total error in the original logarithm, not in m.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ulong Log2Fraction(ulong significand)
+        {
+            ulong fraction = 0;
+            for (var bit = 0; bit < 63; bit++)
+            {
+                var high = significand >> 32;
+                var low = significand & uint.MaxValue;
+                var cross = high * low;
+                var middle = ((low * low) >> 32) + ((cross & uint.MaxValue) << 1);
+                var square = (high * high) + ((cross >> 32) << 1) + (middle >> 32);
+
+                // The high word holds m^2/2. Below two, restore bit 63 of the low word too.
+                fraction <<= 1;
+                if (square >= (1UL << 63))
+                {
+                    fraction++;
+                    significand = square;
+                }
+                else
+                {
+                    significand = (square << 1) | ((middle >> 31) & 1);
+                }
+            }
+
+            return fraction;
+        }
     }
 }

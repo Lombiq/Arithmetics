@@ -1597,6 +1597,75 @@ namespace Lombiq.Arithmetics
             return new Posit16E2((ushort)magnitude, fromBitMask: true);
         }
 
+        /// <summary>Returns the binary logarithm rounded once, or NaR for NaR and nonpositive inputs.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Posit16E2 Log2(Posit16E2 number)
+        {
+            ulong input = number.PositBits;
+            if (input == 0 || input >= SignBitMask) return new Posit16E2(NaRBitMask, fromBitMask: true);
+            if (input == FirstRegimeBitBitMask) return new Posit16E2(EmptyBitMask, fromBitMask: true);
+
+            const ulong topBit = 1UL << 63;
+            var inputAligned = input << 49;
+            var inputRegimeIsPositive = inputAligned >= topBit;
+            var inputRunProbe = inputRegimeIsPositive ? ~inputAligned : inputAligned;
+            var inputRunLength = 0;
+            while (inputRunProbe < topBit)
+            {
+                inputRunProbe <<= 1;
+                inputRunLength++;
+            }
+
+            var inputRest = inputAligned << (inputRunLength + 1);
+            var inputScale = ((inputRegimeIsPositive ? inputRunLength - 1 : -inputRunLength) << 2) +
+                (int)(inputRest >> 62);
+            var inputSignificand = (1UL << 14) | ((inputRest << 2) >> 50);
+
+            var fraction = PositHelper.Log2Fraction(inputSignificand << 49);
+            var negative = inputScale < 0;
+            // Subtract before dropping low bits near one. Q57 holds both 120 and the finest U1.
+            var whole = negative ? -inputScale : inputScale;
+            if (negative && fraction != 0)
+            {
+                whole--;
+                fraction = topBit - fraction;
+            }
+
+            var result = ((ulong)whole << 57) | (fraction >> 6);
+            var scale = 6;
+            while (result < topBit)
+            {
+                result <<= 1;
+                scale--;
+            }
+
+            ulong magnitude;
+            if (scale >= 56)
+            {
+                magnitude = SignBitMask - 1;
+            }
+            else
+            {
+                // Only powers of two have rational logarithms. Keep exact ties (posit8 exponents +/-18).
+                var regimeK = scale >> 2;
+                var regime = regimeK >= 0 ? ~(ulong.MaxValue >> (regimeK + 1)) : topBit >> -regimeK;
+                var regimeLength = regimeK >= 0 ? regimeK + 2 : 1 - regimeK;
+                var exponentAndFraction = ((ulong)(scale & 3) << 62) |
+                    (((result) & (topBit - 1)) >> 1);
+                var encoding = regime | (exponentAndFraction >> regimeLength);
+                magnitude = encoding >> 49;
+                if ((encoding & (1UL << 48)) != 0 &&
+                    (fraction != 0 || (encoding & ((1UL << 48) - 1)) != 0 ||
+                    (magnitude & 1) != 0))
+                {
+                    magnitude++;
+                }
+            }
+
+            var resultBits = (ushort)magnitude;
+            return new Posit16E2(negative ? GetTwosComplement(resultBits) : resultBits, fromBitMask: true);
+        }
+
         #region Fused operations
 
         /// <summary>Returns the exact product of three factors rounded once (Posit Standard 2022, section 5.7).</summary>
