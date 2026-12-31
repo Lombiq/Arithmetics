@@ -63,50 +63,93 @@ namespace Lombiq.Arithmetics
         public Posit16E2(ushort bits, bool fromBitMask) =>
             PositBits = fromBitMask ? bits : new Posit16E2(bits).PositBits;
 
+        /// <summary>Rounds the matching quire once per section 4.1 without modifying it.</summary>
+        /// <exception cref="ArgumentException">The quire width does not match this precision.</exception>
         public Posit16E2(Quire q)
         {
-            PositBits = NaNBitMask;
-            var sign = false;
-            var positionOfMostSigniFicantOne = QuireSize - 1;
-            var firstSegment = (ulong)(q >> (QuireSize - 64));
-
-            if (firstSegment >= 0x8000_0000_0000_0000)
+            if (q.Size != QuireSize || q.SegmentCount != QuireSize / 64)
             {
-                q = ~q;
-                q += 1;
-                sign = true;
+                throw new ArgumentException("Quire width must be 16 times the posit precision.", nameof(q));
             }
 
-            firstSegment = (ulong)(q >> (QuireSize - 64));
-            while (firstSegment < 0x8000_0000_0000_0000 && positionOfMostSigniFicantOne > 0)
+            const ulong topBit = 1UL << 63;
+            var negative = q.Segments[(QuireSize / 64) - 1] >= topBit;
+            var carry = negative;
+            var scale = 0;
+            ulong significand = 0, next = 0, sticky = 0;
+            ulong previous = 0, lower = 0;
+            for (var i = 0; i < QuireSize / 64; i++)
             {
-                q <<= 1;
-                positionOfMostSigniFicantOne -= 1;
-                firstSegment = (ulong)(q >> (QuireSize - 64));
+                // Take the magnitude low limb first. Only the reserved NaR retains the sign bit.
+                var limb = q.Segments[i];
+                if (negative)
+                {
+                    limb = carry ? 0UL - limb : ~limb;
+                    carry = carry && limb == 0;
+                }
+
+                if (limb != 0)
+                {
+                    scale = (i * 64) + 63 - QuireFractionSize;
+                    significand = limb;
+                    next = previous;
+                    sticky = lower;
+                }
+
+                lower |= previous;
+                previous = limb;
             }
 
-            var scaleFactor = positionOfMostSigniFicantOne - QuireFractionSize;
-            if (positionOfMostSigniFicantOne == 0)
+            if (significand == 0)
             {
-                PositBits = 0;
-
+                PositBits = EmptyBitMask;
                 return;
             }
 
-            var resultRegimeKValue = scaleFactor / (1 << MaximumExponentSize);
-            var resultExponentBits = (ushort)(scaleFactor % (1 << MaximumExponentSize));
-
-            if (resultExponentBits < 0)
+            if (scale == QuireSize - 1 - QuireFractionSize && significand >= topBit)
             {
-                resultRegimeKValue -= 1;
-                resultExponentBits += 1 << MaximumExponentSize;
+                PositBits = NaRBitMask;
+                return;
             }
 
-            PositBits = AssemblePositBitsWithRounding(
-                sign,
-                resultRegimeKValue,
-                resultExponentBits,
-                (ushort)(q >> (QuireSize - Size)));
+            // At most 63 shifts: the leading limb is nonzero.
+            while (significand < topBit)
+            {
+                significand = (significand << 1) | (next >> 63);
+                next <<= 1;
+                scale--;
+            }
+
+            ulong magnitude;
+            if (scale >= 56)
+            {
+                magnitude = SignBitMask - 1;
+            }
+            else if (scale < -56)
+            {
+                magnitude = 1;
+            }
+            else
+            {
+                // The low 32 bits are below U1 even at maximum precision. Include them in sticky
+                // because shifting behind a long regime can discard them.
+                var regimeK = scale >> 2;
+                var regime = regimeK >= 0 ? ~(ulong.MaxValue >> (regimeK + 1)) : topBit >> -regimeK;
+                var regimeLength = regimeK >= 0 ? regimeK + 2 : 1 - regimeK;
+                var exponentAndFraction = ((ulong)(scale & 3) << 62) |
+                    (((significand) & (topBit - 1)) >> 1);
+                var encoding = regime | (exponentAndFraction >> regimeLength);
+                magnitude = encoding >> 49;
+                if ((encoding & (1UL << 48)) != 0 &&
+                    ((sticky | next | (significand & uint.MaxValue)) != 0 || (encoding & ((1UL << 48) - 1)) != 0 ||
+                    (magnitude & 1) != 0))
+                {
+                    magnitude++;
+                }
+            }
+
+            var resultBits = (ushort)magnitude;
+            PositBits = negative ? GetTwosComplement(resultBits) : resultBits;
         }
 
         public Posit16E2(sbyte value) =>
@@ -1525,18 +1568,59 @@ namespace Lombiq.Arithmetics
             return doubleRepresentation;
         }
 
+        /// <summary>Converts exactly to the matching quire, preserving zero and NaR.</summary>
         public static explicit operator Quire(Posit16E2 x)
         {
-            if (x.IsNaN()) return new Quire(1, QuireSize) << (QuireSize - 1);
-            if (x.IsZero()) return new Quire(0, QuireSize);
+            var bits = x.PositBits;
+            const ulong topBit = 1UL << 63;
+            var result = new Quire((ushort)QuireSize);
+            if ((bits & (SignBitMask - 1)) == 0)
+            {
+                if (bits == NaRBitMask) result.Segments[(QuireSize / 64) - 1] = topBit;
+            }
+            else
+            {
+                var negative = (bits & SignBitMask) != 0;
+                ulong value = negative ? GetTwosComplement(bits) : bits;
+                var valueAligned = value << 49;
+                var valueRegimeIsPositive = valueAligned >= topBit;
+                var valueRunProbe = valueRegimeIsPositive ? ~valueAligned : valueAligned;
+                var valueRunLength = 0;
+                while (valueRunProbe < topBit)
+                {
+                    valueRunProbe <<= 1;
+                    valueRunLength++;
+                }
 
-            var quireArray = new ulong[QuireSize / 64];
-            quireArray[0] = x.FractionWithHiddenBit();
+                var valueRest = valueAligned << (valueRunLength + 1);
+                var valueScale = ((valueRegimeIsPositive ? valueRunLength - 1 : -valueRunLength) << 2) +
+                    (int)(valueRest >> 62);
+                var valueSignificand = (1UL << 14) | ((valueRest << 2) >> 50);
 
-            var resultQuire = new Quire(quireArray);
-            resultQuire <<= (int)(QuireFractionSize - x.FractionSize() + x.CalculateScaleFactor());
+                // Move the hidden bit from Size - 2 to QuireFractionSize + valueScale. The entire
+                // significand fits in at most two limbs, with room to spare at both ends (section 3.4).
+                var shift = QuireFractionSize + valueScale - (Size - 2);
+                var index = shift >> 6;
+                var offset = shift & 63;
+                result.Segments[index] = valueSignificand << offset;
+                if (offset + Size - 1 > 64)
+                {
+                    result.Segments[index + 1] = valueSignificand >> (64 - offset);
+                }
 
-            return x.IsPositive() ? resultQuire : (~resultQuire) + 1;
+                if (negative)
+                {
+                    var carry = true;
+                    for (var i = index; i < QuireSize / 64; i++)
+                    {
+                        var limb = result.Segments[i];
+                        result.Segments[i] = carry ? 0UL - limb : ~limb;
+                        carry = carry && limb == 0;
+                    }
+                }
+            }
+
+            return result;
         }
 
         #endregion

@@ -92,6 +92,9 @@ namespace Lombiq.Arithmetics
         public <#= positStructName #>(<#= underlyingStructName #> bits, bool fromBitMask) =>
             PositBits = fromBitMask ? bits : new <#= positStructName #>(bits).PositBits;
 
+<# if (maximumExponentSize == 2) { #>
+<#= GenerateQuireConstructor(positStructName, underlyingStructName, positSize) #>
+<# } else { #>
         public <#= positStructName #>(Quire q)
         {
             PositBits = NaNBitMask;
@@ -157,6 +160,7 @@ if (maximumExponentSize != 0)
 #>
                 (<#= underlyingStructName #>)(q >> (QuireSize - Size)));
         }
+<# } #>
 
 <# if (maximumExponentSize == 2) { #>
 <#= GenerateIntegerMembers(positStructName, underlyingStructName, positSize) #>
@@ -1773,6 +1777,9 @@ if (maximumExponentSize > 0)
             return doubleRepresentation;
         }
 
+<# if (maximumExponentSize == 2) { #>
+<#= GenerateToQuire(positStructName, positSize) #>
+<# } else { #>
         public static explicit operator Quire(<#= positStructName #> x)
         {
             if (x.IsNaN()) return new Quire(1, QuireSize) << (QuireSize - 1);
@@ -1786,6 +1793,7 @@ if (maximumExponentSize > 0)
 
             return x.IsPositive() ? resultQuire : (~resultQuire) + 1;
         }
+<# } #>
 
         #endregion
 
@@ -1908,6 +1916,7 @@ for (var n = 0; n < 3; n++)
 
 templateFileManager.StartNewFile("Posit32.Generated.cs");
 #>
+using System;
 using System.Runtime.CompilerServices;
 
 namespace Lombiq.Arithmetics
@@ -1929,11 +1938,145 @@ namespace Lombiq.Arithmetics
 <#= GenerateSqrtMember("Posit32", "uint", 32, true) #>
 
 <#= GenerateIntegerMembers("Posit32", "uint", 32) #>
+
+<#= GenerateQuireConstructor("Posit32", "uint", 32) #>
+
+<#= GenerateToQuire("Posit32", 32) #>
     }
 }
 <#
 templateFileManager.Process();
 #><#+
+string GenerateQuireConstructor(string type, string storage, int size)
+{
+    var code = new StringBuilder();
+    var partial = type == "Posit32" ? "partial " : string.Empty;
+    code.AppendLine("        /// <summary>Rounds the matching quire once per section 4.1 without modifying it.</summary>");
+    code.AppendLine("        /// <exception cref=\"ArgumentException\">The quire width does not match this precision.</exception>");
+    code.AppendLine("        public " + partial + type + "(Quire q)");
+    code.AppendLine(@"        {
+            if (q.Size != QuireSize || q.SegmentCount != QuireSize / 64)
+            {
+                throw new ArgumentException(""Quire width must be 16 times the posit precision."", nameof(q));
+            }
+
+            const ulong topBit = 1UL << 63;
+            var negative = q.Segments[(QuireSize / 64) - 1] >= topBit;
+            var carry = negative;
+            var scale = 0;
+            ulong significand = 0, next = 0, sticky = 0;
+            ulong previous = 0, lower = 0;
+            for (var i = 0; i < QuireSize / 64; i++)
+            {
+                // Take the magnitude low limb first. Only the reserved NaR retains the sign bit.
+                var limb = q.Segments[i];
+                if (negative)
+                {
+                    limb = carry ? 0UL - limb : ~limb;
+                    carry = carry && limb == 0;
+                }
+
+                if (limb != 0)
+                {
+                    scale = (i * 64) + 63 - QuireFractionSize;
+                    significand = limb;
+                    next = previous;
+                    sticky = lower;
+                }
+
+                lower |= previous;
+                previous = limb;
+            }
+
+            if (significand == 0)
+            {
+                PositBits = EmptyBitMask;
+                return;
+            }
+
+            if (scale == QuireSize - 1 - QuireFractionSize && significand >= topBit)
+            {
+                PositBits = NaRBitMask;
+                return;
+            }
+
+            // At most 63 shifts: the leading limb is nonzero.
+            while (significand < topBit)
+            {
+                significand = (significand << 1) | (next >> 63);
+                next <<= 1;
+                scale--;
+            }
+");
+    AppendE2Rounding(code, new E2Word(size, 64), "significand", true,
+        "(sticky | next | (significand & uint.MaxValue)) != 0", new[]
+        {
+            "The low 32 bits are below U1 even at maximum precision. Include them in sticky",
+            "because shifting behind a long regime can discard them.",
+        });
+    code.AppendLine();
+    code.AppendLine("            var resultBits = (" + storage + ")magnitude;");
+    code.AppendLine("            PositBits = negative ? GetTwosComplement(resultBits) : resultBits;");
+    code.Append("        }");
+    return code.ToString();
+}
+
+string GenerateToQuire(string type, int size)
+{
+    var code = new StringBuilder();
+    if (type == "Posit32")
+    {
+        code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+        code.AppendLine("        private static partial Quire ToQuire(uint bits)");
+        code.AppendLine("        {");
+    }
+    else
+    {
+        code.AppendLine("        /// <summary>Converts exactly to the matching quire, preserving zero and NaR.</summary>");
+        code.AppendLine("        public static explicit operator Quire(" + type + " x)");
+        code.AppendLine("        {");
+        code.AppendLine("            var bits = x.PositBits;");
+    }
+
+    code.AppendLine(@"            const ulong topBit = 1UL << 63;
+            var result = new Quire((ushort)QuireSize);
+            if ((bits & (SignBitMask - 1)) == 0)
+            {
+                if (bits == NaRBitMask) result.Segments[(QuireSize / 64) - 1] = topBit;
+            }
+            else
+            {
+                var negative = (bits & SignBitMask) != 0;
+                ulong value = negative ? GetTwosComplement(bits) : bits;");
+    AppendE2OperandDecoding(code, new E2Word(size, 64), "value", "                ");
+    code.Append(@"                // Move the hidden bit from Size - 2 to QuireFractionSize + valueScale. The entire
+                // significand fits in at most two limbs, with room to spare at both ends (section 3.4).
+                var shift = QuireFractionSize + valueScale - (Size - 2);
+                var index = shift >> 6;
+                var offset = shift & 63;
+                result.Segments[index] = valueSignificand << offset;
+                if (offset + Size - 1 > 64)
+                {
+                    result.Segments[index + 1] = valueSignificand >> (64 - offset);
+                }
+
+                if (negative)
+                {
+                    var carry = true;
+                    for (var i = index; i < QuireSize / 64; i++)
+                    {
+                        var limb = result.Segments[i];
+                        result.Segments[i] = carry ? 0UL - limb : ~limb;
+                        carry = carry && limb == 0;
+                    }
+                }
+            }
+
+            return result;
+        }");
+    return code.ToString();
+}
+
 string GenerateIntegerMembers(string type, string storage, int size)
 {
     var code = new StringBuilder();
@@ -2477,7 +2620,7 @@ void AppendE2OperandMagnitudes(StringBuilder code, E2Word word)
 }
 
 // Declares each magnitude's scale and hidden-bit significand, e.g. leftScale and leftSignificand.
-void AppendE2OperandDecoding(StringBuilder code, E2Word word, string singleOperand = null)
+void AppendE2OperandDecoding(StringBuilder code, E2Word word, string singleOperand = null, string indent = "            ")
 {
     if (singleOperand == null)
     {
@@ -2486,20 +2629,20 @@ void AppendE2OperandDecoding(StringBuilder code, E2Word word, string singleOpera
 
     foreach (var name in singleOperand == null ? new[] { "left", "right" } : new[] { singleOperand })
     {
-        code.AppendLine("            var " + name + "Aligned = " + name + " << " + FormatInvariant(word.WideSize - word.Size + 1) + ";");
-        code.AppendLine("            var " + name + "RegimeIsPositive = " + name + "Aligned >= topBit;");
-        code.AppendLine("            var " + name + "RunProbe = " + name + "RegimeIsPositive ? ~" + name + "Aligned : " + name + "Aligned;");
-        code.AppendLine("            var " + name + "RunLength = 0;");
-        code.AppendLine("            while (" + name + "RunProbe < topBit)");
-        code.AppendLine("            {");
-        code.AppendLine("                " + name + "RunProbe <<= 1;");
-        code.AppendLine("                " + name + "RunLength++;");
-        code.AppendLine("            }");
+        code.AppendLine(indent + "var " + name + "Aligned = " + name + " << " + FormatInvariant(word.WideSize - word.Size + 1) + ";");
+        code.AppendLine(indent + "var " + name + "RegimeIsPositive = " + name + "Aligned >= topBit;");
+        code.AppendLine(indent + "var " + name + "RunProbe = " + name + "RegimeIsPositive ? ~" + name + "Aligned : " + name + "Aligned;");
+        code.AppendLine(indent + "var " + name + "RunLength = 0;");
+        code.AppendLine(indent + "while (" + name + "RunProbe < topBit)");
+        code.AppendLine(indent + "{");
+        code.AppendLine(indent + "    " + name + "RunProbe <<= 1;");
+        code.AppendLine(indent + "    " + name + "RunLength++;");
+        code.AppendLine(indent + "}");
         code.AppendLine();
-        code.AppendLine("            var " + name + "Rest = " + name + "Aligned << (" + name + "RunLength + 1);");
-        code.AppendLine("            var " + name + "Scale = ((" + name + "RegimeIsPositive ? " + name + "RunLength - 1 : -" + name + "RunLength) << 2) +");
-        code.AppendLine("                (int)(" + name + "Rest >> " + FormatInvariant(word.WideSize - 2) + ");");
-        code.AppendLine("            var " + name + "Significand = (" + word.One + " << " + FormatInvariant(word.Size - 2) + ") | ((" + name + "Rest << 2) >> " +
+        code.AppendLine(indent + "var " + name + "Rest = " + name + "Aligned << (" + name + "RunLength + 1);");
+        code.AppendLine(indent + "var " + name + "Scale = ((" + name + "RegimeIsPositive ? " + name + "RunLength - 1 : -" + name + "RunLength) << 2) +");
+        code.AppendLine(indent + "    (int)(" + name + "Rest >> " + FormatInvariant(word.WideSize - 2) + ");");
+        code.AppendLine(indent + "var " + name + "Significand = (" + word.One + " << " + FormatInvariant(word.Size - 2) + ") | ((" + name + "Rest << 2) >> " +
             FormatInvariant(word.WideSize - word.Size + 2) + ");");
         code.AppendLine();
     }

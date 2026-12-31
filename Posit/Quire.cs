@@ -13,6 +13,7 @@ public class Quire : IEqualityComparer<Quire>
     private const ulong SegmentMaskWithLeadingOne = 0x_8000_0000_0000_0000;
     private const ulong SegmentMaskWithClosingOne = 1;
 
+    /// <summary>Width in bits. Standard E2 quires have 16 bits per bit of posit precision.</summary>
     public ushort Size { get; }
     public ushort SegmentCount { get; }
 
@@ -33,10 +34,11 @@ public class Quire : IEqualityComparer<Quire>
             Segments[i] = 0;
     }
 
+    /// <summary>Copies least-significant segment first. An omitted width uses all supplied 64-bit segments.</summary>
     public Quire(ulong[] segments, ushort size = 0)
     {
         SegmentCount = (ushort)segments.Length;
-        Size = size;
+        Size = size == 0 ? (ushort)(SegmentCount << 6) : size;
         if (size > SegmentCount << 6)
         {
             SegmentCount = (ushort)((size >> 6) + (size % 32 == 0 ? 0 : 1));

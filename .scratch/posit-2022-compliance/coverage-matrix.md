@@ -64,7 +64,7 @@ Evidence values: `pending` means no ticket evidence recorded; `preserved` means 
 | 5.7 | fMM | `FMM` on all four surfaces | Pending | Pending | Pending |
 | 5.8 | compound | `Compound` on all four surfaces | Pending | Pending | Pending |
 | 5.8 | rootN | `RootN` on all four surfaces | Pending | Pending | Pending |
-| 5.11 | pToQ | Explicit posit-to-quire conversion on all four surfaces | Pending | Pending | Pending |
+| 3.4, 5.11, 6.2 | pToQ | Explicit `(Quire)posit` on all four surfaces | One generated E2 algorithm; `Posit32` delegates; 128/256/512-bit width retained in `Size` | Ticket 08: `PositQuireConversionTests` checks every limb against independently scaled section 3.3 values, all posit8/16 and boundary/seeded posit32 inputs, including NaR and round trips | `PositQuireConversionCalculator` CPU vectors and Catapult VHDL at each width; synthesis/simulation/device deferred to 56 |
 | 5.11 | qNegate | `Quire` negation for each matching precision | Pending | Pending | Pending |
 | 5.11 | qAbs | `Quire` absolute value for each matching precision | Pending | Pending | Pending |
 | 5.11 | qAddP | Matching-precision quire-plus-posit on all four surfaces | Pending | Pending | Pending |
@@ -73,7 +73,7 @@ Evidence values: `pending` means no ticket evidence recorded; `preserved` means 
 | 5.11 | qSubQ | Matching-precision quire subtraction | Pending | Pending | Pending |
 | 5.11 | qMulAdd | Matching-precision quire multiply-add | Pending | Pending | Pending |
 | 5.11 | qMulSub | Matching-precision quire multiply-subtract | Pending | Pending | Pending |
-| 5.11 | qToP | Matching-precision quire-to-posit conversion on all four surfaces | Pending | Pending | Pending |
+| 3.4, 4.1, 5.11, 6.2 | qToP | `Quire` constructor argument on all four posit surfaces | Shared generated constructor fixes NaR, least bit, scale, sticky rounding and operand mutation; rejects mismatched widths | Ticket 08: `PositQuireReference` signed integers and independent `Round`; both signs of every interior posit8/16 U1 tie and neighbors, posit32 regime patterns, every leading bit, dense seeded tails and extrema | Same CPU and Catapult coverage; Posit32Fused Catapult and Xilinx conversion changes audited; synthesis/simulation/device deferred to 56 |
 | 6.1 | precision conversion | All six directed E2 8/16/32 conversions; `Posit32` compatibility conversions | Widening remains exact; narrowing now follows standard rounding and saturation | Verified: independent exact-rational oracle; exhaustive 8/16-bit sources and all 32-bit target-boundary ties/neighbors; all six directions and `Posit32` adapters | Six bounded raw-memory entry points; CPU outputs and Catapult VHDL approved; vendor synthesis/simulation/device deferred to ticket 56 |
 | 6.3 | decimal parse | `Parse`/`TryParse` adapters on all four surfaces | Pending | Pending | Pending |
 | 6.3 | decimal format | `ToString` adapters on all four surfaces | Pending | Pending | Pending |

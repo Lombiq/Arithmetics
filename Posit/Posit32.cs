@@ -29,6 +29,8 @@ public readonly partial struct Posit32 : IComparable, IConvertible, IFormattable
 
     public const short QuireSize = 512;
 
+    public const short QuireFractionSize = 240;
+
     #endregion Posit structure
 
     #region Posit Masks
@@ -64,45 +66,7 @@ public readonly partial struct Posit32 : IComparable, IConvertible, IFormattable
     public Posit32(uint bits, bool fromBitMask) =>
         PositBits = fromBitMask ? bits : new Posit32(bits).PositBits;
 
-    public Posit32(Quire q)
-    {
-        PositBits = NaNBitMask;
-        var sign = false;
-        var positionOfMostSigniFicantOne = 511;
-        var firstSegment = (ulong)(q >> (QuireSize - 64));
-        if (firstSegment >= 0x_8000_0000_0000_0000)
-        {
-            q = ~q;
-            q += 1;
-            sign = true;
-        }
-
-        firstSegment = (ulong)(q >> (QuireSize - 64));
-        // A zero quire has no set bit, so the loop needs the bound to terminate and reach the zero check below.
-        while (firstSegment < 0x_8000_0000_0000_0000 && positionOfMostSigniFicantOne > 0)
-        {
-            q <<= 1;
-            positionOfMostSigniFicantOne -= 1;
-            firstSegment = (ulong)(q >> (QuireSize - 64));
-        }
-
-        var scaleFactor = positionOfMostSigniFicantOne - 240;
-        if (positionOfMostSigniFicantOne == 0)
-        {
-            PositBits = 0;
-            return;
-        }
-
-        var resultRegimeKValue = scaleFactor / (1 << MaximumExponentSize);
-        var resultExponentBits = (uint)(scaleFactor % (1 << MaximumExponentSize));
-        if (resultExponentBits < 0)
-        {
-            resultRegimeKValue -= 1;
-            resultExponentBits += 1 << MaximumExponentSize;
-        }
-
-        PositBits = AssemblePositBitsWithRounding(sign, resultRegimeKValue, resultExponentBits, (uint)(q >> (QuireSize - 32)));
-    }
+    public partial Posit32(Quire q);
 
     public Posit32(uint value) => PositBits = FromIntegerBits(value, 1UL << 31, signed: false);
 
@@ -740,19 +704,10 @@ public readonly partial struct Posit32 : IComparable, IConvertible, IFormattable
         return doubleRepresentation;
     }
 
-    public static explicit operator Quire(Posit32 x)
-    {
-        if (x.IsNaN()) return new Quire(1, 512) << 511;
-        if (x.IsZero()) return new Quire(0, 512);
-        var quireArray = new ulong[QuireSize / 64];
-        quireArray[0] = x.FractionWithHiddenBit();
-        var resultQuire = new Quire(quireArray);
-        resultQuire <<= (int)(240 - x.FractionSize() + x.CalculateScaleFactor());
-        // This is not a conditional expression return because Hastlayer would throw a "You can't at the moment assign
-        // to a variable that you previously assigned to using a reference type-holding variable."
-        if (x.IsPositive()) return resultQuire;
-        return (~resultQuire) + 1;
-    }
+    /// <summary>Converts exactly to the matching 512-bit quire, preserving zero and NaR.</summary>
+    public static explicit operator Quire(Posit32 x) => ToQuire(x.PositBits);
+
+    private static partial Quire ToQuire(uint bits);
 
     #endregion Operators
 

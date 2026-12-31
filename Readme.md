@@ -81,6 +81,35 @@ signed maxPos, nonzero underflow clamps to signed minPos, and ties use the liter
 boundary with an even least-significant encoding bit. Zero and NaR are preserved. Other exponent-size conversions remain
 extensions and are not certified by this E2 compliance claim.
 
+## Posit and quire conversions (2022 standard)
+
+`(Quire)posit` converts exactly; `new Posit8E2(q)`, `new Posit16E2(q)`, `new Posit32E2(q)` and `new Posit32(q)`
+round once without modifying `q` (sections 3.4, 4.1, 5.11 and 6.2). Both directions preserve zero and MSB-only
+NaR. The two 32-bit types share the same generated algorithms.
+
+| Posit precision | `Quire.Size` (bits) | `Segments` (low limb first) | `QuireFractionSize` |
+| --- | --- | --- | --- |
+| 8 | 128 | 2 | 48 |
+| 16 | 256 | 4 | 112 |
+| 32 | 512 | 8 | 240 |
+
+Each finite quire is a two's-complement integer in 64-bit limbs, scaled by minPos squared (`2^-QuireFractionSize`).
+`new Quire(segments)` now infers the width from all supplied limbs; pass the full width explicitly to zero-pad
+shorter arrays. A mismatched width or limb count throws `ArgumentException` instead of reinterpreting the storage.
+Raw limbs do not identify a nonstandard exponent size; do not interchange E2 and extension data.
+
+The posit significand spans at most two limbs when placed at its exact scale. In reverse, a low-to-high pass takes
+the magnitude with carry and retains the highest nonzero limb, its predecessor and the OR of all lower limbs.
+At most 63 shifts normalize this pair. The leading 32 bits suffice through the appended-one boundary; all lower
+bits contribute to the tie decision. This fixes lost low bits, negative scale handling and the former zero result
+for a one-unit residual: nonzero underflow yields signed minPos, and finite overflow yields signed maxPos.
+These conversion guarantees do not certify quire arithmetic, fused helpers or non-E2 extensions.
+
+For Hastlayer, transform the two `PositQuireConversionCalculator` methods for **one** precision together, fixing
+`Quire.Segments` to the corresponding length above. Cell 0 is the raw posit and cells 1 onward are the quire in
+least-significant-first 32-bit words. The 32-bit compatibility result starts at cell 17. Allocate 5, 9 or 33 cells
+respectively for either direction. The hardware layout fixes the width; it does not transport a runtime size.
+
 ## Posit integer conversions (2022 standard)
 
 `Posit8E2`, `Posit16E2`, `Posit32E2` and `Posit32` accept `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long`

@@ -396,6 +396,8 @@ public class Posit32Tests
     public void Posit32IsCorrectlyConstructedFromQuire()
     {
         Assert.AreEqual(new Posit32(new Quire((ushort)Posit32.QuireSize)).PositBits, new Posit32(0).PositBits);
+        Assert.AreEqual(new Posit32(new Quire([1], 512)).PositBits, 1U);
+        Assert.AreEqual(new Posit32(new Quire([1], 512) << 511).PositBits, Posit32.NaRBitMask);
         Assert.AreEqual(new Posit32((Quire)new Posit32(1)).PositBits, new Posit32(1).PositBits);
         Assert.AreEqual(new Posit32((Quire)new Posit32(-3)).PositBits, new Posit32(-3).PositBits);
         Assert.AreEqual(new Posit32((Quire)new Posit32(0.75F)).PositBits, new Posit32(0.75F).PositBits);
