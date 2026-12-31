@@ -85,9 +85,9 @@ wide kernels inline the helper; a static trace of the emitted conditions, state 
 all 49 root floors in each. The byte process matches under a bijective rename of 28 locals. See the
 [coverage matrix](../coverage-matrix.md).
 
-With tickets 31 and 15 integrated on SDK 10.0.405, two forced T4 passes agreed on all 34 outputs. SDK Debug
-rebuild and NuGet Release build passed with analyzers and zero warnings. Arithmetics passed 439/439, VHDL
-79/79 and NuGetTest Debug 1/1. Only the Exp2 approval differs from the integrated base.
+With tickets 31, 15 and 14 integrated on SDK 10.0.405, two forced T4 passes agreed on all 34 outputs. SDK Debug
+rebuild and NuGet Release build passed with analyzers and zero warnings. Arithmetics passed 444/444, VHDL
+81/81 and NuGetTest Debug 1/1. Only the Exp2 approval differs from the integrated base.
 
 **Deferred to ticket 56:** FPGA synthesis, measured latency and resource costs, numerical HDL simulation and
 device execution against the independent vectors. CPU checks and VHDL inspection do not establish these.

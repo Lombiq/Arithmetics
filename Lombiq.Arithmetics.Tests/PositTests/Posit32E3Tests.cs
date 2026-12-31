@@ -77,6 +77,8 @@ namespace Lombiq.Arithmetics.Tests
         [Fact]
         public void Posit32E3_FloatConversionIsCorrect()
         {
+            Xunit.Assert.True(new Posit32E3(float.NegativeInfinity).IsNaR());
+            Xunit.Assert.True(new Posit32E3(-0.0F).IsZero());
             Assert.AreEqual(new Posit32E3((float)0.0).PositBits, 0);
             
             Assert.AreEqual((float)new Posit32E3((float)1.0), 1);
@@ -98,6 +100,8 @@ namespace Lombiq.Arithmetics.Tests
         [Fact]
         public void Posit32E3_DoubleConversionIsCorrect()
         {
+            Xunit.Assert.True(new Posit32E3(double.NaN).IsNaR());
+            Xunit.Assert.True(new Posit32E3(-0.0).IsZero());
             Assert.AreEqual((double)new Posit32E3(0.0).PositBits, 0);
             
             Assert.AreEqual(new Posit32E3(double.Epsilon), new Posit32E3(Posit32E3.MinPositiveValueBitMask, true));
