@@ -152,8 +152,11 @@ namespace Lombiq.Arithmetics.Tests
                 new Posit8E2((sbyte)bits).PositBits, new Posit8E2((byte)bits).PositBits,
                 new Posit8E2((short)bits).PositBits, new Posit8E2((ushort)bits).PositBits,
                 new Posit8E2((int)bits).PositBits, new Posit8E2((uint)bits).PositBits,
-                new Posit8E2((long)bits).PositBits, new Posit8E2(bits).PositBits,
-            ], bits => new Posit8E2((byte)bits, fromBitMask: true));
+                new Posit8E2((long)bits).PositBits, new Posit8E2((ulong)bits).PositBits,
+                new Posit8E2((System.Int128)bits).PositBits, new Posit8E2(bits).PositBits,
+                new Posit8E2((nint)bits).PositBits, new Posit8E2((nuint)bits).PositBits,
+            ], bits => new Posit8E2((byte)bits, fromBitMask: true),
+            value => ((System.Int128)value, (System.UInt128)value, (nint)value, (nuint)value));
 
         [Fact]
         public void Posit8E2_IntConversionIsCorrect()

@@ -12,25 +12,40 @@ public class PositIntegerTests
             new Posit32((sbyte)bits).PositBits, new Posit32((byte)bits).PositBits,
             new Posit32((short)bits).PositBits, new Posit32((ushort)bits).PositBits,
             new Posit32((int)bits).PositBits, new Posit32((uint)bits).PositBits,
-            new Posit32((long)bits).PositBits, new Posit32(bits).PositBits,
-        ], bits => new Posit32(bits, fromBitMask: true));
+            new Posit32((long)bits).PositBits, new Posit32((ulong)bits).PositBits,
+            new Posit32((Int128)bits).PositBits, new Posit32(bits).PositBits,
+            new Posit32((nint)bits).PositBits, new Posit32((nuint)bits).PositBits,
+        ], bits => new Posit32(bits, fromBitMask: true),
+        value => ((Int128)value, (UInt128)value, (nint)value, (nuint)value));
 
-    internal static void Verify(int size, Func<ulong, uint[]> construct, Func<uint, IConvertible> fromBits)
+    internal static void Verify<T>(
+        int size,
+        Func<UInt128, uint[]> construct,
+        Func<uint, T> fromBits,
+        Func<T, (Int128, UInt128, nint, nuint)> cast)
+        where T : struct, IConvertible
     {
+        var native = IntPtr.Size == 4 ? 4 : 6;
         foreach (var bits in PositIntegerReference.IntegerInputs(size))
         {
-            Assert.Equal(PositIntegerReference.FromIntegers(bits, size), construct(bits));
+            var expected = PositIntegerReference.FromIntegers(bits, size);
+            Assert.Equal<uint>([.. expected, expected[native], expected[native + 1]], construct(bits));
         }
 
         foreach (var bits in PositIntegerReference.PositInputs(size))
         {
             var value = fromBits(bits);
-            ulong[] actual =
+            var (wideSigned, wideUnsigned, nativeSigned, nativeUnsigned) = cast(value);
+            UInt128[] actual =
             [
                 (byte)value.ToSByte(null), value.ToByte(null), (ushort)value.ToInt16(null), value.ToUInt16(null),
                 (uint)value.ToInt32(null), value.ToUInt32(null), (ulong)value.ToInt64(null), value.ToUInt64(null),
+                (UInt128)wideSigned, wideUnsigned,
             ];
-            Assert.Equal(PositIntegerReference.ToIntegers(bits, size), actual);
+            var expected = PositIntegerReference.ToIntegers(bits, size);
+            Assert.Equal(expected, actual);
+            Assert.Equal(expected[native], (UInt128)(nuint)nativeSigned);
+            Assert.Equal(expected[native + 1], (UInt128)nativeUnsigned);
         }
     }
 

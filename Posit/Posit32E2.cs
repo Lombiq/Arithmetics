@@ -200,6 +200,36 @@ namespace Lombiq.Arithmetics
         public static explicit operator ulong(Posit32E2 x) =>
             (ulong)ToIntegerBits(x.PositBits, 1UL << 63, signed: false);
 
+        public Posit32E2(nint value) =>
+            this = nint.Size == 4 ? new Posit32E2((int)value) : new Posit32E2((long)value);
+
+        public static explicit operator nint(Posit32E2 x) =>
+            (nint)(nint.Size == 4 ? (int)x : (long)x);
+
+        public Posit32E2(Int128 value) =>
+            this = FromInt128Bits((ulong)value, (ulong)(value >> 64), signed: true);
+
+        public static explicit operator Int128(Posit32E2 x)
+        {
+            var low = x.ToInt128Bits(signed: true, out var high);
+            return ((Int128)high << 64) | low;
+        }
+
+        public Posit32E2(nuint value) =>
+            this = nuint.Size == 4 ? new Posit32E2((uint)value) : new Posit32E2((ulong)value);
+
+        public static explicit operator nuint(Posit32E2 x) =>
+            (nuint)(nuint.Size == 4 ? (uint)x : (ulong)x);
+
+        public Posit32E2(UInt128 value) =>
+            this = FromInt128Bits((ulong)value, (ulong)(value >> 64), signed: false);
+
+        public static explicit operator UInt128(Posit32E2 x)
+        {
+            var low = x.ToInt128Bits(signed: false, out var high);
+            return ((UInt128)high << 64) | low;
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static uint FromIntegerBits(ulong bits, ulong signBit, bool signed)
         {
@@ -294,6 +324,124 @@ namespace Lombiq.Arithmetics
             var limit = signed ? signBit - 1 : signBit | (signBit - 1);
             var result = negative ? 0UL - magnitude : magnitude;
             return magnitude > limit || (!signed && negative && magnitude != 0) ? signBit : result;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Posit32E2 FromInt128Bits(ulong low, ulong high, bool signed)
+        {
+            const ulong topBit = 1UL << 63;
+            if (high == topBit && low == 0) return new Posit32E2(NaRBitMask, fromBitMask: true);
+            if ((high | low) == 0) return new Posit32E2(EmptyBitMask, fromBitMask: true);
+
+            var negative = signed && high >= topBit;
+            if (negative)
+            {
+                high = low == 0 ? 0UL - high : ~high;
+                low = 0UL - low;
+            }
+
+            var significand = high == 0 ? low : high;
+            var tail = high == 0 ? 0UL : low;
+            var scale = high == 0 ? 63 : 127;
+            while (significand < topBit)
+            {
+                significand = (significand << 1) | (tail >> 63);
+                tail <<= 1;
+                scale--;
+            }
+
+            ulong magnitude;
+            if (scale >= 120)
+            {
+                magnitude = SignBitMask - 1;
+            }
+            else
+            {
+                // At most 32 bits fall off (scale < 120). The tail and low half lie below the U1 bit,
+                // so their OR preserves every discarded bit needed to distinguish a tie.
+                var regimeK = scale >> 2;
+                var regime = regimeK >= 0 ? ~(ulong.MaxValue >> (regimeK + 1)) : topBit >> -regimeK;
+                var regimeLength = regimeK >= 0 ? regimeK + 2 : 1 - regimeK;
+                var exponentAndFraction = ((ulong)(scale & 3) << 62) |
+                    (((significand) & (topBit - 1)) >> 1);
+                var encoding = regime | (exponentAndFraction >> regimeLength);
+                magnitude = encoding >> 33;
+                if ((encoding & (1UL << 32)) != 0 &&
+                    (tail != 0 || (significand & uint.MaxValue) != 0 || (encoding & ((1UL << 32) - 1)) != 0 ||
+                    (magnitude & 1) != 0))
+                {
+                    magnitude++;
+                }
+            }
+
+            var resultBits = (uint)magnitude;
+            return new Posit32E2(negative ? GetTwosComplement(resultBits) : resultBits, fromBitMask: true);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ulong ToInt128Bits(bool signed, out ulong high)
+        {
+            var bits = PositBits;
+            const ulong topBit = 1UL << 63;
+            high = 0;
+            if ((bits & (SignBitMask - 1)) == 0)
+            {
+                if (bits == NaRBitMask) high = topBit;
+                return 0;
+            }
+
+            var negative = (bits & SignBitMask) != 0;
+            ulong value = negative ? GetTwosComplement(bits) : bits;
+            var valueAligned = value << 33;
+            var valueRegimeIsPositive = valueAligned >= topBit;
+            var valueRunProbe = valueRegimeIsPositive ? ~valueAligned : valueAligned;
+            var valueRunLength = 0;
+            while (valueRunProbe < topBit)
+            {
+                valueRunProbe <<= 1;
+                valueRunLength++;
+            }
+
+            var valueRest = valueAligned << (valueRunLength + 1);
+            var valueScale = ((valueRegimeIsPositive ? valueRunLength - 1 : -valueRunLength) << 2) +
+                (int)(valueRest >> 62);
+            var valueSignificand = (1UL << 30) | ((valueRest << 2) >> 34);
+
+            ulong magnitude;
+            if (valueScale >= 64)
+            {
+                // Scales 64..120 are already integral. Split the aligned significand across both limbs.
+                var aligned = valueSignificand << (65 - Size);
+                high = aligned >> (127 - valueScale);
+                magnitude = aligned << (valueScale - 63);
+            }
+            else if (valueScale < 0)
+            {
+                // Half ties to zero, including for negative inputs to unsigned conversions.
+                magnitude = valueScale == -1 && valueSignificand > (1UL << (Size - 2)) ? 1UL : 0UL;
+            }
+            else
+            {
+                // Align the hidden bit at 63. The low 63 bits after scaling are the exact fraction.
+                var significand = valueSignificand << (65 - Size);
+                magnitude = significand >> (63 - valueScale);
+                var remainder = (significand << valueScale) & (topBit - 1);
+                if (remainder > (topBit >> 1) || (remainder == (topBit >> 1) && (magnitude & 1) != 0))
+                {
+                    magnitude++;
+                }
+            }
+
+            // Every finite magnitude fits Int128; only a negative nonzero integer is outside UInt128.
+            if (!negative || (high | magnitude) == 0) return magnitude;
+            if (!signed)
+            {
+                high = topBit;
+                return 0;
+            }
+
+            high = magnitude == 0 ? 0UL - high : ~high;
+            return 0UL - magnitude;
         }
 
         public Posit32E2(Half halfBits) =>
@@ -1132,6 +1280,117 @@ namespace Lombiq.Arithmetics
         }
 
         #region Fused operations
+
+        /// <summary>Returns the exact product of three factors rounded once (Posit Standard 2022, section 5.7).</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Posit32E2 FMM(Posit32E2 a, Posit32E2 b, Posit32E2 c)
+        {
+            var leftBits = a.PositBits;
+            var rightBits = b.PositBits;
+            var thirdBits = c.PositBits;
+            if (leftBits == NaRBitMask || rightBits == NaRBitMask || thirdBits == NaRBitMask)
+                return new Posit32E2(NaRBitMask, fromBitMask: true);
+            if (leftBits == EmptyBitMask || rightBits == EmptyBitMask || thirdBits == EmptyBitMask)
+                return new Posit32E2(EmptyBitMask, fromBitMask: true);
+
+            const ulong topBit = 1UL << 63;
+            var leftIsNegative = (leftBits & SignBitMask) != EmptyBitMask;
+            var rightIsNegative = (rightBits & SignBitMask) != EmptyBitMask;
+            ulong left = leftIsNegative ? GetTwosComplement(leftBits) : leftBits;
+            ulong right = rightIsNegative ? GetTwosComplement(rightBits) : rightBits;
+            var thirdIsNegative = (thirdBits & SignBitMask) != EmptyBitMask;
+            ulong third = thirdIsNegative ? GetTwosComplement(thirdBits) : thirdBits;
+
+            var leftAligned = left << 33;
+            var leftRegimeIsPositive = leftAligned >= topBit;
+            var leftRunProbe = leftRegimeIsPositive ? ~leftAligned : leftAligned;
+            var leftRunLength = 0;
+            while (leftRunProbe < topBit)
+            {
+                leftRunProbe <<= 1;
+                leftRunLength++;
+            }
+
+            var leftRest = leftAligned << (leftRunLength + 1);
+            var leftScale = ((leftRegimeIsPositive ? leftRunLength - 1 : -leftRunLength) << 2) +
+                (int)(leftRest >> 62);
+            var leftSignificand = (1UL << 30) | ((leftRest << 2) >> 34);
+
+            var rightAligned = right << 33;
+            var rightRegimeIsPositive = rightAligned >= topBit;
+            var rightRunProbe = rightRegimeIsPositive ? ~rightAligned : rightAligned;
+            var rightRunLength = 0;
+            while (rightRunProbe < topBit)
+            {
+                rightRunProbe <<= 1;
+                rightRunLength++;
+            }
+
+            var rightRest = rightAligned << (rightRunLength + 1);
+            var rightScale = ((rightRegimeIsPositive ? rightRunLength - 1 : -rightRunLength) << 2) +
+                (int)(rightRest >> 62);
+            var rightSignificand = (1UL << 30) | ((rightRest << 2) >> 34);
+
+            var thirdAligned = third << 33;
+            var thirdRegimeIsPositive = thirdAligned >= topBit;
+            var thirdRunProbe = thirdRegimeIsPositive ? ~thirdAligned : thirdAligned;
+            var thirdRunLength = 0;
+            while (thirdRunProbe < topBit)
+            {
+                thirdRunProbe <<= 1;
+                thirdRunLength++;
+            }
+
+            var thirdRest = thirdAligned << (thirdRunLength + 1);
+            var thirdScale = ((thirdRegimeIsPositive ? thirdRunLength - 1 : -thirdRunLength) << 2) +
+                (int)(thirdRest >> 62);
+            var thirdSignificand = (1UL << 30) | ((thirdRest << 2) >> 34);
+
+            // E2 has at most Size - 5 fraction bits, so each decoded significand ends in three zeros.
+            var pair = (leftSignificand >> 3) * (rightSignificand >> 3);
+            var factor = thirdSignificand >> 3;
+            // Split the 56-bit pair at bit 32. The low partial product fits 60 bits; its carry
+            // completes the upper 52 bits of the exact 84-bit product.
+            var lowProduct = (pair & uint.MaxValue) * factor;
+            var product = ((pair >> 32) * factor) + (lowProduct >> 32);
+
+            // Three normalized factors give [1, 8), so the leading bit advances by 0, 1 or 2.
+            var carry = (int)(product >> 50);
+            if (carry > 2) carry = 2;
+            var scale = leftScale + rightScale + thirdScale + carry;
+            var significand = product << (14 - carry);
+
+            ulong magnitude;
+            if (scale >= 120)
+            {
+                magnitude = SignBitMask - 1;
+            }
+            else if (scale < -120)
+            {
+                magnitude = 1;
+            }
+            else
+            {
+                // The upper 32 bits span U1. Keep all lower bits sticky across the regime shift.
+                var regimeK = scale >> 2;
+                var regime = regimeK >= 0 ? ~(ulong.MaxValue >> (regimeK + 1)) : topBit >> -regimeK;
+                var regimeLength = regimeK >= 0 ? regimeK + 2 : 1 - regimeK;
+                var exponentAndFraction = ((ulong)(scale & 3) << 62) |
+                    (((significand) & (topBit - 1)) >> 1);
+                var encoding = regime | (exponentAndFraction >> regimeLength);
+                magnitude = encoding >> 33;
+                if ((encoding & (1UL << 32)) != 0 &&
+                    (((lowProduct | significand) & uint.MaxValue) != 0 || (encoding & ((1UL << 32) - 1)) != 0 ||
+                    (magnitude & 1) != 0))
+                {
+                    magnitude++;
+                }
+            }
+
+            var resultBits = (uint)magnitude;
+            if ((leftIsNegative != rightIsNegative) != thirdIsNegative) resultBits = GetTwosComplement(resultBits);
+            return new Posit32E2(resultBits, fromBitMask: true);
+        }
 
         public static Posit32E2 FusedSum(Posit32E2[] posits)
         {
