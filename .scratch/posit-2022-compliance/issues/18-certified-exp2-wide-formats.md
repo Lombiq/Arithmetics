@@ -4,14 +4,15 @@
 
 **Blocked by:** 17: Deliver certified bounded exp2 for posit8 E2.
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Implement Posit16E2, Posit32E2, and Posit32 with identical standard semantics; retain certified posit8 behavior.
-- [ ] Justify full-domain range reduction, internal precision, certified error bounds, finite refinement/termination, and exact-boundary or hard-case resolution for each wide format.
-- [ ] No host math/native multiprecision calls or approximate fallback may resolve production hard cases. An unresolved finite hardware strategy blocks this ticket and its dependents.
-- [ ] Exhaust all posit16 inputs and independently verify posit32 exact powers, saturation boundaries, difficult rounding inputs, and seeded samples.
-- [ ] Synthesize wide-format kernels and compare independent numerical vectors in simulation/device execution; report actual evidence and resource costs.
-- [ ] Expose reusable internal machinery only where justified, retain public compatibility and parameterized generation, and update correctness documentation and coverage matrix.
+- [x] Implement Posit16E2, Posit32E2, and Posit32 with identical standard semantics; retain certified posit8 behavior.
+- [x] Justify full-domain range reduction, internal precision, certified error bounds, finite refinement/termination, and exact-boundary or hard-case resolution for each wide format.
+- [x] No host math/native multiprecision calls or approximate fallback may resolve production hard cases. An unresolved finite hardware strategy blocks this ticket and its dependents.
+- [x] Exhaust all posit16 inputs and independently verify posit32 exact powers, saturation boundaries, difficult rounding inputs, and seeded samples.
+- [x] Transform all wide-format kernels and approve Catapult VHDL.
+- [ ] Synthesize wide-format kernels and compare independent numerical vectors in simulation/device execution; report actual evidence and resource costs (deferred to ticket 56).
+- [x] Expose reusable internal machinery only where justified, retain public compatibility and parameterized generation, and update correctness documentation and coverage matrix.
 
 ## Comments
 
@@ -83,6 +84,10 @@ neighbors. Check public results and the four `PositExp2Calculator` methods on CP
 wide kernels inline the helper; a static trace of the emitted conditions, state targets and assignments recovered
 all 49 root floors in each. The byte process matches under a bijective rename of 28 locals. See the
 [coverage matrix](../coverage-matrix.md).
+
+With tickets 31 and 15 integrated on SDK 10.0.405, two forced T4 passes agreed on all 34 outputs. SDK Debug
+rebuild and NuGet Release build passed with analyzers and zero warnings. Arithmetics passed 439/439, VHDL
+79/79 and NuGetTest Debug 1/1. Only the Exp2 approval differs from the integrated base.
 
 **Deferred to ticket 56:** FPGA synthesis, measured latency and resource costs, numerical HDL simulation and
 device execution against the independent vectors. CPU checks and VHDL inspection do not establish these.

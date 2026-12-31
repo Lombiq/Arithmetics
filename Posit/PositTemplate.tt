@@ -1835,8 +1835,10 @@ for (var n = 0; n < 3; n++)
 
 <#= GenerateComparisonMember(positStructName, i == 0 ? "sbyte" : i == 1 ? "short" : "int", false) #>
 
+<# if (maximumExponentSize != 2) { #>
         // The value of every 32-bit posit can be exactly represented by a double, so using the double's ToString() and
         // Parse() methods will make code generation more consistent.
+<# } #>
         public override string ToString() => ToString(CultureInfo.InvariantCulture);
 
         public string ToString(string format, IFormatProvider formatProvider) =>
@@ -1848,6 +1850,9 @@ for (var n = 0; n < 3; n++)
 
         public <#= positStructName #> Parse(string number) => Parse(number, CultureInfo.InvariantCulture);
 
+<# if (maximumExponentSize == 2) { #>
+<#= GenerateDecimalMembers(positStructName, underlyingStructName, positSize, false) #>
+<# } else { #>
         public <#= positStructName #> Parse(string number, IFormatProvider provider) => new(double.Parse(number, provider));
 
         public bool TryParse(string number, out <#= positStructName #> positResult)
@@ -1856,6 +1861,7 @@ for (var n = 0; n < 3; n++)
             positResult = new <#= positStructName #>(result);
             return returnValue;
         }
+<# } #>
 
         public bool Equals(<#= positStructName #> other) => this == other;
 
@@ -1913,6 +1919,8 @@ for (var n = 0; n < 3; n++)
 
 templateFileManager.StartNewFile("Posit32.Generated.cs");
 #>
+using System;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 
 namespace Lombiq.Arithmetics
@@ -1936,6 +1944,7 @@ namespace Lombiq.Arithmetics
 <#= GenerateSqrtMember("Posit32", "uint", 32, false, reciprocal: true) #>
 
 <#= GenerateIntegerMembers("Posit32", "uint", 32) #>
+<#= GenerateDecimalMembers("Posit32", "uint", 32, true) #>
 
 <#= GenerateExp2Member("Posit32", "uint", 32) #>
     }
@@ -1943,6 +1952,46 @@ namespace Lombiq.Arithmetics
 <#
 templateFileManager.Process();
 #><#+
+string GenerateDecimalMembers(string type, string storage, int size, bool compatibility)
+{
+    var code = new StringBuilder();
+    var modifier = compatibility ? "static partial " : "";
+    var provider = compatibility ? "CultureInfo.InvariantCulture" : "provider";
+    code.AppendLine("        public " + modifier + type + " Parse(string number" + (compatibility ? "" : ", IFormatProvider provider") + ")");
+    code.AppendLine("        {");
+    code.AppendLine("            var characters = PositDecimal.GetCharacters(number, " + provider + ");");
+    code.AppendLine("            var result = ParseDecimal(characters, characters.Length, out var status);");
+    code.AppendLine("            if (status != PositDecimal.Success) throw new FormatException(\"Invalid posit decimal input.\");");
+    code.AppendLine("            return result;");
+    code.AppendLine("        }");
+    code.AppendLine();
+    code.AppendLine("        public " + modifier + "bool TryParse(string number, out " + type + " positResult)");
+    code.AppendLine("        {");
+    code.AppendLine("            positResult = default;");
+    code.AppendLine("            if (number == null || number.Length > PositDecimal.Capacity) return false;");
+    code.AppendLine("            var characters = PositDecimal.GetCharacters(number, CultureInfo.InvariantCulture);");
+    code.AppendLine("            positResult = ParseDecimal(characters, characters.Length, out var status);");
+    code.AppendLine("            return status == PositDecimal.Success;");
+    code.AppendLine("        }");
+    code.AppendLine();
+    code.AppendLine("        /// <summary>Parses ASCII codes, returning a <see cref=\"PositDecimal\"/> status separately from the value.</summary>");
+    code.AppendLine("        public static " + type + " ParseDecimal(uint[] characters, int length, out int status)");
+    code.AppendLine("        {");
+    code.AppendLine("            var significand = PositDecimal.Read(characters, length, out status, out var isNaR, out var negative, out var scale);");
+    code.AppendLine("            if (significand == 0) return new " + type + "(isNaR ? NaRBitMask : EmptyBitMask, fromBitMask: true);");
+    code.AppendLine();
+    code.AppendLine("            const ulong topBit = 1UL << 63;");
+    AppendE2Rounding(code, new E2Word(size, 64), "(ulong)significand << 32", true, null, new[]
+    {
+        "The low sticky bit stays below U1 but survives even the longest regime shift (31)."
+    });
+    code.AppendLine();
+    code.AppendLine("            var bits = (" + storage + ")magnitude;");
+    code.AppendLine("            return new " + type + "(negative ? GetTwosComplement(bits) : bits, fromBitMask: true);");
+    code.Append("        }");
+    return code.ToString();
+}
+
 string GenerateIntegerMembers(string type, string storage, int size)
 {
     var code = new StringBuilder();
