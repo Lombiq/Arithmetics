@@ -4,15 +4,15 @@
 
 **Blocked by:** 03: Correct rounding and standard precision conversions.
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Cover E2 8/16/32 and Posit32 with raw-bit hardware adapters for every source/target format.
-- [ ] Implement corrected 32-bit IEEE conversion algorithms once for Posit32 and Posit32E2; retain format-specific public constructors/operators only as adapters to shared logic.
-- [ ] Map every IEEE NaN/infinity to NaR, both IEEE zeros to posit zero, posit zero to positive IEEE zero, and NaR to a quiet NaN.
-- [ ] Correctly round finite values including subnormals, representable ties, overflow, and underflow; document nearest-even as the normal environment mode and match any other exposed modes.
-- [ ] Exhaust binary16 input encodings and small posit outputs; independently check binary32/64 boundaries and seeded raw encodings without production float-conversion helpers.
-- [ ] Synthesize all conversion kernels and compare actual simulated/device raw encodings against independent expectations.
-- [ ] Update generation, public conversion documentation, extension regressions, and coverage matrix.
+- [x] Cover E2 8/16/32 and Posit32 with raw-bit hardware adapters for every source/target format.
+- [x] Implement corrected 32-bit IEEE conversion algorithms once for Posit32 and Posit32E2; retain format-specific public constructors/operators only as adapters to shared logic.
+- [x] Map every IEEE NaN/infinity to NaR, both IEEE zeros to posit zero, posit zero to positive IEEE zero, and NaR to a quiet NaN.
+- [x] Correctly round finite values including subnormals, representable ties, overflow, and underflow; document nearest-even as the normal environment mode and match any other exposed modes.
+- [x] Exhaust binary16 input encodings and small posit outputs; independently check binary32/64 boundaries and seeded raw encodings without production float-conversion helpers.
+- [ ] Synthesize all conversion kernels and compare actual simulated/device raw encodings against independent expectations (deferred to ticket 56).
+- [x] Update generation, public conversion documentation, extension regressions, and coverage matrix.
 
 ## Comments
 
@@ -49,3 +49,6 @@
   and match in VHDL modulo the type and bijective local renames. No existing approval changed.
   Vendor synthesis, simulation, device comparisons, resource costs and hardware-dependent dynamic tests
   are deferred to ticket 56. CPU checks and generated VHDL are not numerical hardware evidence.
+- **Integrated verification after tickets 31 and 15:** SDK 10.0.405, two forced implementation and test T4
+  passes (34 identical SHA-256 hashes), Arithmetics 437/437, VHDL 79/79 and NuGet Debug 1/1. The SDK Debug
+  rebuild and NuGet Release build passed with analyzers enabled and zero warnings or errors.

@@ -1881,8 +1881,6 @@ namespace Lombiq.Arithmetics
             return 0;
         }
 
-        // The value of every 32-bit posit can be exactly represented by a double, so using the double's ToString() and
-        // Parse() methods will make code generation more consistent.
         public override string ToString() => ToString(CultureInfo.InvariantCulture);
 
         public string ToString(string format, IFormatProvider formatProvider) =>
@@ -1894,13 +1892,58 @@ namespace Lombiq.Arithmetics
 
         public Posit8E2 Parse(string number) => Parse(number, CultureInfo.InvariantCulture);
 
-        public Posit8E2 Parse(string number, IFormatProvider provider) => new(double.Parse(number, provider));
+        public Posit8E2 Parse(string number, IFormatProvider provider)
+        {
+            var characters = PositDecimal.GetCharacters(number, provider);
+            var result = ParseDecimal(characters, characters.Length, out var status);
+            if (status != PositDecimal.Success) throw new FormatException("Invalid posit decimal input.");
+            return result;
+        }
 
         public bool TryParse(string number, out Posit8E2 positResult)
         {
-            var returnValue = double.TryParse(number, out double result);
-            positResult = new Posit8E2(result);
-            return returnValue;
+            positResult = default;
+            if (number == null || number.Length > PositDecimal.Capacity) return false;
+            var characters = PositDecimal.GetCharacters(number, CultureInfo.InvariantCulture);
+            positResult = ParseDecimal(characters, characters.Length, out var status);
+            return status == PositDecimal.Success;
+        }
+
+        /// <summary>Parses ASCII codes, returning a <see cref="PositDecimal"/> status separately from the value.</summary>
+        public static Posit8E2 ParseDecimal(uint[] characters, int length, out int status)
+        {
+            var significand = PositDecimal.Read(characters, length, out status, out var isNaR, out var negative, out var scale);
+            if (significand == 0) return new Posit8E2(isNaR ? NaRBitMask : EmptyBitMask, fromBitMask: true);
+
+            const ulong topBit = 1UL << 63;
+            ulong magnitude;
+            if (scale >= 24)
+            {
+                magnitude = SignBitMask - 1;
+            }
+            else if (scale < -24)
+            {
+                magnitude = 1;
+            }
+            else
+            {
+                // The low sticky bit stays below U1 but survives even the longest regime shift (31).
+                var regimeK = scale >> 2;
+                var regime = regimeK >= 0 ? ~(ulong.MaxValue >> (regimeK + 1)) : topBit >> -regimeK;
+                var regimeLength = regimeK >= 0 ? regimeK + 2 : 1 - regimeK;
+                var exponentAndFraction = ((ulong)(scale & 3) << 62) |
+                    ((((ulong)significand << 32) & (topBit - 1)) >> 1);
+                var encoding = regime | (exponentAndFraction >> regimeLength);
+                magnitude = encoding >> 57;
+                if ((encoding & (1UL << 56)) != 0 &&
+                    ((encoding & ((1UL << 56) - 1)) != 0 || (magnitude & 1) != 0))
+                {
+                    magnitude++;
+                }
+            }
+
+            var bits = (byte)magnitude;
+            return new Posit8E2(negative ? GetTwosComplement(bits) : bits, fromBitMask: true);
         }
 
         public bool Equals(Posit8E2 other) => this == other;

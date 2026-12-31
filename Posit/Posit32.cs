@@ -597,22 +597,15 @@ public readonly partial struct Posit32 : IComparable, IConvertible, IFormattable
 
     public partial int CompareTo(Posit32 obj);
 
-    // The value of every 32-bit posit can be exactly represented by a double, so using the double's ToString() and
-    // Parse() methods will make code generation more consistent.
     public override string ToString() => ((double)this).ToString(CultureInfo.InvariantCulture);
 
     public string ToString(string format, IFormatProvider formatProvider) => ((double)this).ToString(format, formatProvider);
 
     public string ToString(IFormatProvider provider) => ((double)this).ToString(provider);
 
-    public static Posit32 Parse(string number) => new(double.Parse(number, CultureInfo.InvariantCulture));
+    public static partial Posit32 Parse(string number);
 
-    public static bool TryParse(string number, out Posit32 positResult)
-    {
-        var returnValue = double.TryParse(number, out double result);
-        positResult = new Posit32(result);
-        return returnValue;
-    }
+    public static partial bool TryParse(string number, out Posit32 positResult);
 
     public override bool Equals(object obj) => obj is Posit32 other && this == other;
 
