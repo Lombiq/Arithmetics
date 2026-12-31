@@ -1,4 +1,5 @@
-﻿using System.Runtime.CompilerServices;
+﻿using System;
+using System.Runtime.CompilerServices;
 
 namespace Lombiq.Arithmetics
 {
@@ -691,6 +692,144 @@ namespace Lombiq.Arithmetics
             var limit = signed ? signBit - 1 : signBit | (signBit - 1);
             var result = negative ? 0UL - magnitude : magnitude;
             return magnitude > limit || (!signed && negative && magnitude != 0) ? signBit : result;
+        }
+
+        public Posit32(Half halfBits) =>
+            this = FromHalfBits(BitConverter.HalfToUInt16Bits(halfBits));
+
+        public static explicit operator Half(Posit32 x) =>
+            BitConverter.UInt16BitsToHalf(x.ToHalfBits());
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Posit32 FromHalfBits(ushort bits) =>
+            new(FromIeeeBits(bits, 10, 15), fromBitMask: true);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ushort ToHalfBits() =>
+            (ushort)ToIeeeBits(PositBits, 10, 15);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Posit32 FromSingleBits(uint bits) =>
+            new(FromIeeeBits(bits, 23, 127), fromBitMask: true);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public uint ToSingleBits() =>
+            (uint)ToIeeeBits(PositBits, 23, 127);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Posit32 FromDoubleBits(ulong bits) =>
+            new(FromIeeeBits(bits, 52, 1023), fromBitMask: true);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ulong ToDoubleBits() =>
+            (ulong)ToIeeeBits(PositBits, 52, 1023);
+
+        private static uint FromIeeeBits(ulong bits, int fractionSize, int bias)
+        {
+            const ulong topBit = 1UL << 63;
+            var hidden = 1UL << fractionSize;
+            var signAndExponent = (int)(bits >> fractionSize);
+            var exponentMask = (bias << 1) + 1;
+            var exponent = signAndExponent & exponentMask;
+            if (exponent == exponentMask) return NaRBitMask;
+
+            var negative = signAndExponent > exponentMask;
+            var significand = bits & (hidden - 1);
+            var scale = exponent - bias;
+            if (exponent == 0)
+            {
+                if (significand == 0) return EmptyBitMask;
+                scale++;
+                while (significand < hidden)
+                {
+                    significand <<= 1;
+                    scale--;
+                }
+            }
+            else
+            {
+                significand |= hidden;
+            }
+
+            significand <<= 63 - fractionSize;
+            ulong magnitude;
+            if (scale >= 120)
+            {
+                magnitude = SignBitMask - 1;
+            }
+            else if (scale < -120)
+            {
+                magnitude = 1;
+            }
+            else
+            {
+                // Packing drops at most 32 bits. All are below U1, so their OR supplies the sticky bit.
+                var regimeK = scale >> 2;
+                var regime = regimeK >= 0 ? ~(ulong.MaxValue >> (regimeK + 1)) : topBit >> -regimeK;
+                var regimeLength = regimeK >= 0 ? regimeK + 2 : 1 - regimeK;
+                var exponentAndFraction = ((ulong)(scale & 3) << 62) |
+                    (((significand) & (topBit - 1)) >> 1);
+                var encoding = regime | (exponentAndFraction >> regimeLength);
+                magnitude = encoding >> 33;
+                if ((encoding & (1UL << 32)) != 0 &&
+                    ((significand & uint.MaxValue) != 0 || (encoding & ((1UL << 32) - 1)) != 0 ||
+                    (magnitude & 1) != 0))
+                {
+                    magnitude++;
+                }
+            }
+
+            var resultBits = (uint)magnitude;
+            return negative ? GetTwosComplement(resultBits) : resultBits;
+        }
+
+        private static ulong ToIeeeBits(uint bits, int fractionSize, int bias)
+        {
+            if (bits == EmptyBitMask) return 0;
+            var maxExponent = bias << 1;
+            var infinity = (ulong)(maxExponent + 1) << fractionSize;
+            var signBit = (ulong)(maxExponent + 2) << fractionSize;
+            if (bits == NaRBitMask) return signBit | infinity | (1UL << (fractionSize - 1));
+
+            const ulong topBit = 1UL << 63;
+            var negative = (bits & SignBitMask) != 0;
+            ulong value = negative ? GetTwosComplement(bits) : bits;
+            var valueAligned = value << 33;
+            var valueRegimeIsPositive = valueAligned >= topBit;
+            var valueRunProbe = valueRegimeIsPositive ? ~valueAligned : valueAligned;
+            var valueRunLength = 0;
+            while (valueRunProbe < topBit)
+            {
+                valueRunProbe <<= 1;
+                valueRunLength++;
+            }
+
+            var valueRest = valueAligned << (valueRunLength + 1);
+            var valueScale = ((valueRegimeIsPositive ? valueRunLength - 1 : -valueRunLength) << 2) +
+                (int)(valueRest >> 62);
+            var valueSignificand = (1UL << 30) | ((valueRest << 2) >> 34);
+
+            var sign = negative ? signBit : 0UL;
+            var exponent = valueScale + bias;
+            if (exponent > maxExponent) return sign | infinity;
+            if (exponent < -fractionSize) return sign;
+
+            // Align at bit 62 so even half a subnormal unit needs only a 63-bit shift.
+            var significand = valueSignificand << (64 - Size);
+            var shift = 62 - fractionSize;
+            if (exponent < 1)
+            {
+                shift += 1 - exponent;
+                exponent = 1;
+            }
+
+            var rounded = significand >> shift;
+            var half = 1UL << (shift - 1);
+            var remainder = significand & ((half << 1) - 1);
+            if (remainder > half || (remainder == half && (rounded & 1) != 0)) rounded++;
+
+            // The hidden bit contributes one exponent unit. Addition carries through to infinity if needed.
+            return sign | (((ulong)(exponent - 1) << fractionSize) + rounded);
         }
 
     }

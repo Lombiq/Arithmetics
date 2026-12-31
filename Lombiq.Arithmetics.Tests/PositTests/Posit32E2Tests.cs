@@ -112,6 +112,14 @@ namespace Lombiq.Arithmetics.Tests
         }
 
         [Fact]
+        public void IeeeConversionsMatchExactValues() =>
+            PositIeeeTests.Verify(
+                32,
+                (h, s, d) => (new Posit32E2(h).PositBits, new Posit32E2(s).PositBits, new Posit32E2(d).PositBits),
+                bits => new Posit32E2((uint)bits, fromBitMask: true),
+                value => ((System.Half)value, (float)value, (double)value));
+
+        [Fact]
         public void IntegerConversionsMatchExactValues() =>
             PositIntegerTests.Verify(32, bits =>
             [
@@ -144,6 +152,8 @@ namespace Lombiq.Arithmetics.Tests
         [Fact]
         public void Posit32E2_FloatConversionIsCorrect()
         {
+            Xunit.Assert.True(new Posit32E2(float.NegativeInfinity).IsNaR());
+            Xunit.Assert.True(new Posit32E2(-0.0F).IsZero());
             Assert.AreEqual(new Posit32E2((float)0.0).PositBits, 0);
             
             Assert.AreEqual((float)new Posit32E2((float)1.0), 1);
@@ -164,6 +174,8 @@ namespace Lombiq.Arithmetics.Tests
         [Fact]
         public void Posit32E2_DoubleConversionIsCorrect()
         {
+            Xunit.Assert.True(new Posit32E2(double.NaN).IsNaR());
+            Xunit.Assert.True(new Posit32E2(-0.0).IsZero());
             Assert.AreEqual((double)new Posit32E2(0.0).PositBits, 0);
             
             Assert.AreEqual(new Posit32E2(double.Epsilon), new Posit32E2(Posit32E2.MinPositiveValueBitMask, true));

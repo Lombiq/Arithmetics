@@ -253,122 +253,154 @@ namespace Lombiq.Arithmetics
             return magnitude > limit || (!signed && negative && magnitude != 0) ? signBit : result;
         }
 
-        public Posit16E2(float floatBits)
+        public Posit16E2(Half halfBits) =>
+            this = FromHalfBits(BitConverter.HalfToUInt16Bits(halfBits));
+
+        public static explicit operator Half(Posit16E2 x) =>
+            BitConverter.UInt16BitsToHalf(x.ToHalfBits());
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Posit16E2 FromHalfBits(ushort bits) =>
+            new(FromIeeeBits(bits, 10, 15), fromBitMask: true);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ushort ToHalfBits() =>
+            (ushort)ToIeeeBits(PositBits, 10, 15);
+
+        public Posit16E2(float floatBits) =>
+            this = FromSingleBits(BitConverter.SingleToUInt32Bits(floatBits));
+
+        public static explicit operator float(Posit16E2 x) =>
+            BitConverter.UInt32BitsToSingle(x.ToSingleBits());
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Posit16E2 FromSingleBits(uint bits) =>
+            new(FromIeeeBits(bits, 23, 127), fromBitMask: true);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public uint ToSingleBits() =>
+            (uint)ToIeeeBits(PositBits, 23, 127);
+
+        public Posit16E2(double doubleBits) =>
+            this = FromDoubleBits(BitConverter.DoubleToUInt64Bits(doubleBits));
+
+        public static explicit operator double(Posit16E2 x) =>
+            BitConverter.UInt64BitsToDouble(x.ToDoubleBits());
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Posit16E2 FromDoubleBits(ulong bits) =>
+            new(FromIeeeBits(bits, 52, 1023), fromBitMask: true);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public ulong ToDoubleBits() =>
+            (ulong)ToIeeeBits(PositBits, 52, 1023);
+
+        private static ushort FromIeeeBits(ulong bits, int fractionSize, int bias)
         {
-            PositBits = NaNBitMask;
+            const ulong topBit = 1UL << 63;
+            var hidden = 1UL << fractionSize;
+            var signAndExponent = (int)(bits >> fractionSize);
+            var exponentMask = (bias << 1) + 1;
+            var exponent = signAndExponent & exponentMask;
+            if (exponent == exponentMask) return NaRBitMask;
 
-            if (float.IsInfinity(floatBits) || float.IsNaN(floatBits))
+            var negative = signAndExponent > exponentMask;
+            var significand = bits & (hidden - 1);
+            var scale = exponent - bias;
+            if (exponent == 0)
             {
-                return;
+                if (significand == 0) return EmptyBitMask;
+                scale++;
+                while (significand < hidden)
+                {
+                    significand <<= 1;
+                    scale--;
+                }
+            }
+            else
+            {
+                significand |= hidden;
             }
 
-            if (floatBits == 0)
+            significand <<= 63 - fractionSize;
+            ulong magnitude;
+            if (scale >= 56)
             {
-                PositBits = 0;
-                return;
+                magnitude = SignBitMask - 1;
+            }
+            else if (scale < -56)
+            {
+                magnitude = 1;
+            }
+            else
+            {
+                // Packing drops at most 32 bits. All are below U1, so their OR supplies the sticky bit.
+                var regimeK = scale >> 2;
+                var regime = regimeK >= 0 ? ~(ulong.MaxValue >> (regimeK + 1)) : topBit >> -regimeK;
+                var regimeLength = regimeK >= 0 ? regimeK + 2 : 1 - regimeK;
+                var exponentAndFraction = ((ulong)(scale & 3) << 62) |
+                    (((significand) & (topBit - 1)) >> 1);
+                var encoding = regime | (exponentAndFraction >> regimeLength);
+                magnitude = encoding >> 49;
+                if ((encoding & (1UL << 48)) != 0 &&
+                    ((significand & uint.MaxValue) != 0 || (encoding & ((1UL << 48) - 1)) != 0 ||
+                    (magnitude & 1) != 0))
+                {
+                    magnitude++;
+                }
             }
 
-            uint uintRepresentation;
-            unsafe
-            {
-                uint* floatPointer = (uint*)&floatBits;
-                uintRepresentation = *floatPointer;
-            }
-
-            var signBit = (uintRepresentation & Float32SignBitMask) != 0;
-            int scaleFactor = (int)((uintRepresentation << 1) >> 24) - 127;
-            var fractionBits = uintRepresentation & Float32FractionMask;
-
-            // Adding the hidden bit if it is one.
-            if (scaleFactor != -127) fractionBits += Float32HiddenBitMask;
-            else scaleFactor += 1;
-
-            var regimeKValue = scaleFactor / (1 << MaximumExponentSize);
-
-            if (scaleFactor < 0) regimeKValue--;
-
-            var exponentValue = (ushort)(scaleFactor - (regimeKValue * (1 << MaximumExponentSize)));
-            if (exponentValue == 1 << MaximumExponentSize)
-            {
-                regimeKValue++;
-                exponentValue = 0;
-            }
-
-            if (regimeKValue < -(Size - 1))
-            {
-                regimeKValue = -(Size - 1);
-                exponentValue = 0;
-            }
-
-            if (regimeKValue > (Size - 2))
-            {
-                regimeKValue = Size - 2;
-                exponentValue = 0;
-            }
-
-            PositBits = AssemblePositBitsWithRounding(
-                signBit,
-                regimeKValue,
-                exponentValue,
-                fractionBits);
+            var resultBits = (ushort)magnitude;
+            return negative ? GetTwosComplement(resultBits) : resultBits;
         }
 
-        public Posit16E2(double doubleBits)
+        private static ulong ToIeeeBits(ushort bits, int fractionSize, int bias)
         {
-            PositBits = NaNBitMask;
+            if (bits == EmptyBitMask) return 0;
+            var maxExponent = bias << 1;
+            var infinity = (ulong)(maxExponent + 1) << fractionSize;
+            var signBit = (ulong)(maxExponent + 2) << fractionSize;
+            if (bits == NaRBitMask) return signBit | infinity | (1UL << (fractionSize - 1));
 
-            if (double.IsInfinity(doubleBits) || double.IsNaN(doubleBits))
+            const ulong topBit = 1UL << 63;
+            var negative = (bits & SignBitMask) != 0;
+            ulong value = negative ? GetTwosComplement(bits) : bits;
+            var valueAligned = value << 49;
+            var valueRegimeIsPositive = valueAligned >= topBit;
+            var valueRunProbe = valueRegimeIsPositive ? ~valueAligned : valueAligned;
+            var valueRunLength = 0;
+            while (valueRunProbe < topBit)
             {
-                return;
+                valueRunProbe <<= 1;
+                valueRunLength++;
             }
 
-            if (doubleBits == 0)
-            {
-                PositBits = 0;
+            var valueRest = valueAligned << (valueRunLength + 1);
+            var valueScale = ((valueRegimeIsPositive ? valueRunLength - 1 : -valueRunLength) << 2) +
+                (int)(valueRest >> 62);
+            var valueSignificand = (1UL << 14) | ((valueRest << 2) >> 50);
 
-                return;
+            var sign = negative ? signBit : 0UL;
+            var exponent = valueScale + bias;
+            if (exponent > maxExponent) return sign | infinity;
+            if (exponent < -fractionSize) return sign;
+
+            // Align at bit 62 so even half a subnormal unit needs only a 63-bit shift.
+            var significand = valueSignificand << (64 - Size);
+            var shift = 62 - fractionSize;
+            if (exponent < 1)
+            {
+                shift += 1 - exponent;
+                exponent = 1;
             }
 
-            ulong ulongRepresentation;
-            unsafe
-            {
-                ulong* doublePointer = (ulong*)&doubleBits;
-                ulongRepresentation = *doublePointer;
-            }
+            var rounded = significand >> shift;
+            var half = 1UL << (shift - 1);
+            var remainder = significand & ((half << 1) - 1);
+            if (remainder > half || (remainder == half && (rounded & 1) != 0)) rounded++;
 
-            var signBit = (ulongRepresentation & ((ulong)Float32SignBitMask << 32)) != 0;
-            int scaleFactor = (int)((ulongRepresentation << 1) >> 53) - 1023;
-            var fractionBits = ulongRepresentation & Double64FractionMask;
-            // Adding the hidden bit if it is one.
-            if (scaleFactor != -1023) fractionBits += Double64HiddenBitMask;
-            else scaleFactor += 1;
-            var regimeKValue = scaleFactor / (1 << MaximumExponentSize);
-            if (scaleFactor < 0) regimeKValue--;
-
-            var exponentValue = (ushort)(scaleFactor - (regimeKValue * (1 << MaximumExponentSize)));
-            if (exponentValue == 1 << MaximumExponentSize)
-            {
-                regimeKValue++;
-                exponentValue = 0;
-            }
-
-            if (regimeKValue < -(Size - 1))
-            {
-                regimeKValue = -(Size - 1);
-                exponentValue = 0;
-            }
-
-            if (regimeKValue > (Size - 2))
-            {
-                regimeKValue = Size - 2;
-                exponentValue = 0;
-            }
-
-            PositBits = AssemblePositBitsWithRounding(
-                signBit,
-                regimeKValue,
-                exponentValue,
-                fractionBits);
+            // The hidden bit contributes one exponent unit. Addition carries through to infinity if needed.
+            return sign | (((ulong)(exponent - 1) << fractionSize) + rounded);
         }
 
         #endregion
@@ -1452,78 +1484,6 @@ namespace Lombiq.Arithmetics
         #endregion
 
         #region Conversion Operators
-
-        public static explicit operator float(Posit16E2 x)
-        {
-            if (x.IsNaN()) return float.NaN;
-            if (x.IsZero()) return 0F;
-
-            var floatBits = x.IsPositive() ? 0 : Float32SignBitMask;
-            float floatRepresentation;
-            var scaleFactor = x.GetRegimeKValue() * (1 << MaximumExponentSize);
-            scaleFactor += (int)x.GetExponentValue();
-
-            if (scaleFactor > 127) return x.IsPositive() ? float.MaxValue : float.MinValue;
-            if (scaleFactor < -127) return x.IsPositive() ? float.Epsilon : -float.Epsilon;
-
-            var fraction = x.Fraction();
-
-            if (scaleFactor == -127)
-            {
-                fraction >>= 1;
-                fraction += Float32HiddenBitMask >> 1;
-            }
-
-            floatBits += (uint)((scaleFactor + 127) << 23);
-
-            if (x.FractionSize() <= 23)
-            {
-                fraction <<= (int)(23 - x.FractionSize());
-            }
-            else
-            {
-                fraction >>= (int)-(23 - x.FractionSize());
-            }
-
-            floatBits += (fraction << (32 - PositHelper.GetMostSignificantOnePosition(fraction) - 1))
-                >> (32 - PositHelper.GetMostSignificantOnePosition(fraction) - 1);
-
-            unsafe
-            {
-                float* floatPointer = (float*)&floatBits;
-                floatRepresentation = *floatPointer;
-            }
-
-            return floatRepresentation;
-        }
-
-        public static explicit operator double(Posit16E2 x)
-        {
-            if (x.IsNaN()) return double.NaN;
-            if (x.IsZero()) return 0D;
-
-            ulong doubleBits = x.IsPositive() ? EmptyBitMask : ((ulong)SignBitMask) << (64 - Size);
-            double doubleRepresentation;
-            long scaleFactor = x.GetRegimeKValue() * (1 << MaximumExponentSize);
-            scaleFactor += (int)x.GetExponentValue();
-
-            var fraction = x.Fraction();
-            var longFraction = (ulong)fraction;
-
-            doubleBits += (ulong)((scaleFactor + 1023) << 52);
-
-            longFraction <<= (int)(52 - x.FractionSize());
-            doubleBits += (longFraction << (64 - PositHelper.GetMostSignificantOnePosition(longFraction) - 1))
-                >> (64 - PositHelper.GetMostSignificantOnePosition(longFraction) - 1);
-
-            unsafe
-            {
-                double* doublePointer = (double*)&doubleBits;
-                doubleRepresentation = *doublePointer;
-            }
-
-            return doubleRepresentation;
-        }
 
         public static explicit operator Quire(Posit16E2 x)
         {

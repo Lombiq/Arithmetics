@@ -102,6 +102,27 @@ The SDK's `PositIntegerConversionCalculator` uses 21 32-bit cells per call. Cell
 64 bits, signed then unsigned at each width. Cells 11-20 return integers in that order (zero-extended raw bits,
 low word first). The same generated kernels serve both 32-bit posit types.
 
+## Posit IEEE binary conversions (2022 standard)
+
+`Posit8E2`, `Posit16E2`, `Posit32E2` and `Posit32` accept `Half`, `float` and `double` constructors and
+convert back by explicit cast. `IConvertible.ToSingle` and `ToDouble` use those casts. Each conversion rounds
+directly to its destination, without passing through a narrower floating-point type.
+
+- Both IEEE zeros become posit zero. Every infinity and NaN becomes NaR. Other inputs, including subnormals,
+  round per section 4.1: nonzero magnitudes clamp to minPos or maxPos outside the range; inside, the appended-one
+  encoding decides rounding with ties to even. This corrects lost low bits, e.g. `new Posit32(0.999)` is `0x3FFBE76D`.
+- Posit zero becomes positive zero; NaR becomes a quiet NaN. Finite outputs use round-to-nearest, ties-to-even,
+  the normal .NET and hardware mode and the only mode exposed. All finite values fit exactly in `double`.
+  `float` can round the significand; `Half` can also produce subnormals, signed zero or signed infinity.
+  In particular, raw posit32 `0xFFFFFFFF` converts to exactly -2^-120 in `float` and `double`.
+
+For hardware use `FromHalfBits`/`ToHalfBits` (`ushort`), `FromSingleBits`/`ToSingleBits` (`uint`) and
+`FromDoubleBits`/`ToDoubleBits` (`ulong`). These use the same integer kernels as the typed APIs.
+The SDK's `PositIeeeConversionCalculator` takes ten 32-bit cells: cells 0-1 hold the IEEE input (low word first),
+cell 2 an independent posit encoding. Cells 3-5 return posits for the low 16, 32 and 64 input bits respectively.
+Cells 6-9 return binary16, binary32 and binary64 (low word first). Narrow results are zero-extended.
+Non-E2 extensions retain their legacy conversions.
+
 ## Posit unary operations (2022 standard)
 
 Fixed-size E0-E4 types and `Posit32` expose `Negate`, `Abs`, posit-valued `Sign`, `NearestInt`, `Ceiling`, `Floor`,
