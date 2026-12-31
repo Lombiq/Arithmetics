@@ -1846,16 +1846,18 @@ for (var n = 0; n < 3; n++)
 
 <#= GenerateComparisonMember(positStructName, i == 0 ? "sbyte" : i == 1 ? "short" : "int", false) #>
 
-<# if (maximumExponentSize != 2) { #>
+<# if (maximumExponentSize == 2) { #>
+<#= GenerateFormattingMembers(positSize, false) #>
+<# } else { #>
         // The value of every 32-bit posit can be exactly represented by a double, so using the double's ToString() and
         // Parse() methods will make code generation more consistent.
-<# } #>
         public override string ToString() => ToString(CultureInfo.InvariantCulture);
 
         public string ToString(string format, IFormatProvider formatProvider) =>
             ((double)this).ToString(format, formatProvider);
 
         public string ToString(IFormatProvider provider) => ((double)this).ToString(provider);
+<# } #>
 
         public override int GetHashCode() => (int)PositBits;
 
@@ -1958,6 +1960,8 @@ namespace Lombiq.Arithmetics
 <#= GenerateIeeeMembers("Posit32", "uint", 32) #>
 <#= GenerateDecimalMembers("Posit32", "uint", 32, true) #>
 
+<#= GenerateFormattingMembers(32, true) #>
+
 <#= GenerateExp2Member("Posit32", "uint", 32) #>
 
 <#= GenerateFmmMember("Posit32", "uint", 32) #>
@@ -2041,6 +2045,40 @@ string GenerateQuireConstructor(string type, string storage, int size)
     code.AppendLine("            var resultBits = (" + storage + ")magnitude;");
     code.AppendLine("            PositBits = negative ? GetTwosComplement(resultBits) : resultBits;");
     code.Append("        }");
+    return code.ToString();
+}
+
+string GenerateFormattingMembers(int size, bool compatibility)
+{
+    var modifier = compatibility ? "partial " : "";
+    var code = new StringBuilder();
+    code.AppendLine("        public override " + modifier + "string ToString() => ToString(CultureInfo.InvariantCulture);");
+    code.AppendLine();
+    code.AppendLine("        public " + modifier + "string ToString(string format, IFormatProvider formatProvider)");
+    code.AppendLine(@"        {
+            var characters = new uint[PositDecimal.Capacity];
+            var status = FormatDecimal(characters, characters.Length, out var length);
+            if (status != PositDecimal.Success) throw new OverflowException(""Posit decimal output exceeds capacity."");
+            return PositDecimal.GetText(characters, length, format, formatProvider);
+        }
+");
+    code.AppendLine("        public " + modifier + "string ToString(IFormatProvider provider) => ToString(null, provider);");
+    code.AppendLine();
+    code.AppendLine("        /// <summary>Writes exact invariant ASCII and returns a <see cref=\"PositDecimal\"/> status.</summary>");
+    code.AppendLine(@"        public int FormatDecimal(uint[] characters, int capacity, out int length)
+        {
+            var negative = (PositBits & SignBitMask) != 0;
+            ulong value = negative ? GetTwosComplement(PositBits) : PositBits;
+            if (value == 0 || value == NaRBitMask)
+            {
+                return PositDecimal.Write(characters, capacity, out length, negative, 0, 0);
+            }
+
+            const ulong topBit = 1UL << 63;");
+    AppendE2OperandDecoding(code, new E2Word(size, 64), "value");
+    code.Append(@"            var significand = (uint)(valueSignificand << (33 - Size));
+            return PositDecimal.Write(characters, capacity, out length, negative, significand, valueScale);
+        }");
     return code.ToString();
 }
 

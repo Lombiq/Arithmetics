@@ -27,7 +27,7 @@ The T4 templates are the source of truth for these generated files:
 
 - `Posit\PositTemplate.tt` generates the `Posit8E*`, `Posit16E*`, and `Posit32E*` types.
 - The same template generates `Posit\Posit32.Generated.cs`, a partial `Posit32` containing members shared with generated posit types.
-- For decimal parsing it generates the string and buffer adapters and E2 rounding; `Posit\PositDecimal.cs` is the hand-maintained shared digit kernel.
+- For decimal interchange it generates the string and buffer adapters, E2 decoding and parse rounding; `Posit\PositDecimal.cs` is the hand-maintained shared digit kernel.
 - `Posit\PositHelper.tt` generates the integer helper overloads in `Posit\PositHelper.cs`.
 - `Lombiq.Arithmetics.Tests\PositTests\FixedSizePositTests.tt` generates the corresponding `Posit*E*Tests.cs` files.
 
@@ -365,6 +365,31 @@ the magnitude in decimal until it is below one, then doubles the remainder to ex
 32 significant bits with the remaining nonzero tail folded into the last bit. This exceeds the 29 bits needed
 even for the posit32 appended-one boundary. `PositTemplate.tt` applies the common section 4.1 rounding once,
 choosing an even encoding at a tie. No `double` intermediate can erase a digit that decides rounding.
+
+## Decimal output (2022 standard)
+
+`ToString()` on `Posit8E2`, `Posit16E2`, `Posit32E2` and `Posit32` now emits the exact invariant value, not
+`double` display text. Expect `NaR` instead of `NaN`, `0`, or fixed-point ASCII such as `-0.125` or `200000`.
+There is no exponent, plus sign, redundant leading integer zero or trailing fractional zero. Use `Parse` to
+recover the original bits. Section 6.3/Table 2 gives minimum significant-digit budgets of 2/5/10, not length
+limits. Keeping the complete terminating decimal avoids rounding altogether; it need not be the shortest text.
+
+Null or empty format, `G`/`g` and `R`/`r` use the same digits. An explicit provider localizes the negative sign
+and decimal separator (null provider uses current culture). Other .NET display formats such as `F2` and
+`0.###` may lose precision and are not interchange formats. For compatibility only, the host applies them
+after reading the kernel's exact text into `double`, which can represent all finite standard values exactly.
+`NaR` stays literal. Non-E2 formatting is unchanged.
+
+For hardware, call `value.FormatDecimal(uint[] characters, int capacity, out int length)` with a 128-cell
+buffer and the permitted output count. The return status is `PositDecimal.Success` (0) for `length` ASCII
+codes without a terminator or `CapacityExceeded` (2) for insufficient space, a count outside 0-128 or one
+larger than the buffer. Failure writes nothing and sets length to zero. The SDK's `PositDecimalFormattingCalculator`
+reads bits and capacity from cells 0 and 1, writes status and length to 2 and 3, and characters starting at 4.
+
+The shared kernel doubles and adds significand bits in decimal, then halves exactly for each remaining
+negative power of two. The largest magnitude is 2^120 (37 integer digits); at or above one at most 27
+fractional places are needed. Below one, every value is a multiple of 2^-120, so even `-0.` and 120
+fractional places fit in 123 cells. Thus all canonical outputs fit the input buffer.
 
 ## Contributing and support
 

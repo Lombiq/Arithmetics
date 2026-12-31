@@ -14,6 +14,128 @@ public static class PositDecimal
     // A nonzero magnitude outside [10^-37, 10^37) already clamps even at posit32.
     private const int Padding = 36;
 
+    internal static string GetText(uint[] characters, int length, string format, IFormatProvider provider)
+    {
+        var text = string.Create(length, characters, static (span, codes) =>
+        {
+            for (var i = 0; i < span.Length; i++) span[i] = (char)codes[i];
+        });
+        if (text == "NaR") return text;
+
+        if (format is not (null or "" or "G" or "g" or "R" or "r"))
+        {
+            // Presentation only: retain .NET custom formats after the kernel has emitted the exact value.
+            // Every finite posit32 fits binary64 exactly (at most 28 bits, scales -120 to 120).
+            return double.Parse(text, CultureInfo.InvariantCulture).ToString(format, provider);
+        }
+
+        if (provider == CultureInfo.InvariantCulture) return text;
+        var punctuation = NumberFormatInfo.GetInstance(provider);
+        var magnitude = text.TrimStart('-').Replace(".", punctuation.NumberDecimalSeparator, StringComparison.Ordinal);
+        return text[0] == '-' ? punctuation.NegativeSign + magnitude : magnitude;
+    }
+
+    internal static int Write(
+        uint[] characters,
+        int capacity,
+        out int length,
+        bool negative,
+        uint significand,
+        int scale)
+    {
+        length = 0;
+        if (capacity < 1 || capacity > Capacity || capacity > characters.Length) return CapacityExceeded;
+        if (significand == 0)
+        {
+            // Only the sign bit distinguishes NaR from zero.
+            if (negative)
+            {
+                if (capacity < 3) return CapacityExceeded;
+                characters[0] = 'N';
+                characters[1] = 'a';
+                characters[2] = 'R';
+                length = 3;
+            }
+            else
+            {
+                characters[0] = '0';
+                length = 1;
+            }
+
+            return Success;
+        }
+
+        // Build the integer coefficient from the leading bit down, including implicit integer zeros.
+        // At most 121 bits (37 digits), or just the significant bits if the value has a fraction.
+        const int point = 37;
+        var digits = new byte[point + 120];
+        var first = point - 1;
+        var power = scale + 1;
+        while (significand != 0 || power > 0)
+        {
+            var carry = (int)(significand >> 31);
+            significand <<= 1;
+            for (var i = point - 1; i >= first; i--)
+            {
+                var value = (digits[i] << 1) + carry;
+                carry = value >= 10 ? 1 : 0;
+                digits[i] = (byte)(value - (carry * 10));
+            }
+
+            if (carry != 0)
+            {
+                first--;
+                digits[first] = 1;
+            }
+
+            power--;
+        }
+
+        // A fractional coefficient ends in a one bit. Each exact halving therefore appends a 5,
+        // with no trailing zeros to trim. Every posit32 is a multiple of 2^-120 (section 3.2).
+        var end = point;
+        while (power < 0)
+        {
+            var carry = 0;
+            for (var i = first; i < end; i++)
+            {
+                var value = carry + digits[i];
+                digits[i] = (byte)(value >> 1);
+                carry = (value & 1) * 10;
+            }
+
+            digits[end] = 5;
+            end++;
+            if (first < point - 1 && digits[first] == 0) first++;
+            power++;
+        }
+
+        var required = end - first;
+        if (negative) required++;
+        if (end > point) required++;
+        if (required > capacity) return CapacityExceeded;
+
+        if (negative)
+        {
+            characters[0] = '-';
+            length = 1;
+        }
+
+        for (var i = first; i < end; i++)
+        {
+            if (i == point)
+            {
+                characters[length] = '.';
+                length++;
+            }
+
+            characters[length] = (uint)digits[i] + '0';
+            length++;
+        }
+
+        return Success;
+    }
+
     internal static uint[] GetCharacters(string number, IFormatProvider provider)
     {
         ArgumentNullException.ThrowIfNull(number);
