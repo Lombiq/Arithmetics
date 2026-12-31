@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 
 namespace Lombiq.Arithmetics;
 
@@ -61,59 +62,69 @@ public class Quire : IEqualityComparer<Quire>
             Segments[i] = 0;
     }
 
-    public static Quire operator +(Quire left, Quire right)
+    /// <summary>Negates without modifying the operand. Zero and NaR are their own negatives.</summary>
+    public static Quire operator -(Quire value) => new Quire(value.Size) - value;
+
+    /// <summary>Returns the magnitude in independent storage, preserving NaR.</summary>
+    public static Quire Abs(Quire value)
     {
-        if (left.SegmentCount == 0 || right.SegmentCount == 0) return left;
-        var result = new ulong[left.SegmentCount];
-        bool carry = false;
-        ushort segmentPosition = 0, position = 0;
-
-        for (ushort i = 0; i < left.SegmentCount << 6; i++)
-        {
-            bool leftBit = ((left.Segments[segmentPosition] >> position) & 1) == 1;
-            bool rightBit = ((right.Segments[segmentPosition] >> position) & 1) == 1;
-            byte buffer = (byte)((leftBit ? 1 : 0) + (rightBit ? 1 : 0) + (carry ? 1 : 0));
-
-            if ((buffer & 1) == 1) result[segmentPosition] += 1UL << position;
-            carry = buffer >> 1 == 1;
-
-            position++;
-            if (position >> 6 == 1)
-            {
-                position = 0;
-                segmentPosition++;
-            }
-        }
-
-        return new Quire(result);
+        if (value.SegmentCount == 0) throw new ArgumentException("A quire cannot be empty.", nameof(value));
+        return AddOrSubtract(new Quire(value.Size), value, value.Segments[value.SegmentCount - 1] >= SegmentMaskWithLeadingOne);
     }
+
+    /// <summary>Adds equal-width quires exactly into new storage. NaR inputs and signed overflow yield NaR.</summary>
+    public static Quire operator +(Quire left, Quire right) => AddOrSubtract(left, right, subtract: false);
 
     public static Quire operator +(Quire left, uint right) => left + new Quire(right, (ushort)(left.SegmentCount << 6));
 
-    public static Quire operator -(Quire left, Quire right)
+    /// <summary>Subtracts equal-width quires exactly into new storage. NaR inputs and signed overflow yield NaR.</summary>
+    public static Quire operator -(Quire left, Quire right) => AddOrSubtract(left, right, subtract: true);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Quire AddOrSubtract(Quire left, Quire right, bool subtract)
     {
-        if (left.SegmentCount == 0 || right.SegmentCount == 0) return left;
-
-        var result = new ulong[left.SegmentCount];
-        bool carry = false;
-        ushort segmentPosition = 0, position = 0;
-
-        for (ushort i = 0; i < left.SegmentCount << 6; i++)
+        if (left.Size == 0 || left.Size != left.SegmentCount << 6 ||
+            left.Size != right.Size || left.SegmentCount != right.SegmentCount)
         {
-            bool leftBit = ((left.Segments[segmentPosition] >> position) & 1) == 1;
-            bool rightBit = ((right.Segments[segmentPosition] >> position) & 1) == 1;
+            throw new ArgumentException("Quires must have matching widths of whole 64-bit segments.");
+        }
 
-            byte buffer = (byte)(2 + (leftBit ? 1 : 0) - (rightBit ? 1 : 0) - (carry ? 1 : 0));
-
-            if ((buffer & 1) == 1) result[segmentPosition] += 1UL << position;
-            carry = buffer >> 1 == 0;
-
-            position++;
-            if (position >> 6 == 1)
+        var result = new ulong[left.Segments.Length];
+        var last = left.SegmentCount - 1;
+        var leftLow = 0UL;
+        var rightLow = 0UL;
+        // A - B = A + ~B + 1. Test each unsigned addition separately to retain the carry across full limbs.
+        var carry = subtract ? 1UL : 0UL;
+        for (var i = 0; i <= last; i++)
+        {
+            var a = left.Segments[i];
+            var b = right.Segments[i];
+            if (i < last)
             {
-                position = 0;
-                segmentPosition++;
+                leftLow |= a;
+                rightLow |= b;
             }
+
+            var partial = a + (subtract ? ~b : b);
+            var sum = partial + carry;
+            result[i] = sum;
+            carry = partial < a || sum < partial ? 1UL : 0UL;
+        }
+
+        var leftHigh = left.Segments[last];
+        var rightHigh = right.Segments[last];
+        var leftNaR = leftHigh == SegmentMaskWithLeadingOne && leftLow == 0;
+        var rightNaR = rightHigh == SegmentMaskWithLeadingOne && rightLow == 0;
+        var leftNegative = leftHigh >= SegmentMaskWithLeadingOne;
+        var rightNegative = rightHigh >= SegmentMaskWithLeadingOne;
+        var resultNegative = result[last] >= SegmentMaskWithLeadingOne;
+        // Overflow changes the sign when adding like signs or subtracting unlike signs. An exact result at
+        // the reserved negative endpoint already has the NaR encoding, even without signed overflow.
+        var overflow = (leftNegative != rightNegative) == subtract && leftNegative != resultNegative;
+        if (leftNaR || rightNaR || overflow)
+        {
+            for (var i = 0; i < last; i++) result[i] = 0;
+            result[last] = SegmentMaskWithLeadingOne;
         }
 
         return new Quire(result);
@@ -121,12 +132,13 @@ public class Quire : IEqualityComparer<Quire>
 
     public static Quire operator ~(Quire q)
     {
+        var result = new Quire(q.Segments, q.Size);
         for (ushort i = 0; i < q.SegmentCount; i++)
         {
-            q.Segments[i] = ~q.Segments[i];
+            result.Segments[i] = ~q.Segments[i];
         }
 
-        return q;
+        return result;
     }
 
     public static bool operator ==(Quire left, Quire right)

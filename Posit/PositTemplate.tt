@@ -2131,6 +2131,13 @@ string GenerateToQuire(string type, int size)
 
             return result;
         }");
+    code.AppendLine();
+    code.AppendLine();
+    code.AppendLine("        /// <summary>Adds the posit exactly to a matching quire without modifying it.</summary>");
+    code.AppendLine("        public static Quire operator +(Quire left, " + type + " right) => left + (Quire)right;");
+    code.AppendLine();
+    code.AppendLine("        /// <summary>Subtracts the posit exactly from a matching quire without modifying it.</summary>");
+    code.Append("        public static Quire operator -(Quire left, " + type + " right) => left - (Quire)right;");
     return code.ToString();
 }
 

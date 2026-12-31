@@ -1174,5 +1174,11 @@ namespace Lombiq.Arithmetics
 
             return result;
         }
+
+        /// <summary>Adds the posit exactly to a matching quire without modifying it.</summary>
+        public static Quire operator +(Quire left, Posit32 right) => left + (Quire)right;
+
+        /// <summary>Subtracts the posit exactly from a matching quire without modifying it.</summary>
+        public static Quire operator -(Quire left, Posit32 right) => left - (Quire)right;
     }
 }

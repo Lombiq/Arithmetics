@@ -104,12 +104,35 @@ the magnitude with carry and retains the highest nonzero limb, its predecessor a
 At most 63 shifts normalize this pair. The leading 32 bits suffice through the appended-one boundary; all lower
 bits contribute to the tie decision. This fixes lost low bits, negative scale handling and the former zero result
 for a one-unit residual: nonzero underflow yields signed minPos, and finite overflow yields signed maxPos.
-These conversion guarantees do not certify quire arithmetic, fused helpers or non-E2 extensions.
+These conversion guarantees do not certify fused helpers or non-E2 extensions.
 
 For Hastlayer, transform the two `PositQuireConversionCalculator` methods for **one** precision together, fixing
 `Quire.Segments` to the corresponding length above. Cell 0 is the raw posit and cells 1 onward are the quire in
 least-significant-first 32-bit words. The 32-bit compatibility result starts at cell 17. Allocate 5, 9 or 33 cells
 respectively for either direction. The hardware layout fixes the width; it does not transport a runtime size.
+
+## Quire unary and additive arithmetic (2022 standard)
+
+For matching E2 precisions above, `-q`, `Quire.Abs(q)`, `q + p`, `q - p`, `q + r` and `q - r` implement
+section 5.11, where `p` is a posit and `q` and `r` are quires. The posit is converted exactly before the
+operation. No rounding occurs until conversion back to a posit. `q + uint` still adds raw quire units, **not**
+an integer-valued posit. `~q` is a raw complement, not negation; it now returns a copy instead of modifying `q`.
+All six operations return independent storage. Use `q += p` to replace the accumulator; other references to
+the old value remain unchanged.
+
+Addition and subtraction now reject empty, partial-limb or mismatched storage with `ArgumentException`.
+NaR propagates and signed overflow yields NaR instead of wrapping. At width `w`, finite signed integer
+magnitudes are strictly below `2^(w-1)`; the excluded negative endpoint is already MSB-only NaR. In these
+units maxPos is `2^(12n-24)`, so sums of fewer than `2^(4n+23)` finite posits always fit. That many maxPos
+terms of one sign reach NaR (the first possible overflow, sections 2 and 3.2).
+
+For Hastlayer, select one `PositQuireArithmeticCalculator.CalculatePosit8/16/32` entry point per design.
+Set `System.UInt64[] Lombiq.Arithmetics.Quire::Segments` and its `Segments()` getter to 2/4/8 limbs
+respectively and disable method inlining to share one adder across the operations.
+Cell 0 holds the raw posit `p`. Consecutive quire blocks of 4/8/16 low-first 32-bit words hold the inputs
+`q`, `r` and outputs `-q`, `Abs(q)`, `q + r`, `q - r`, `q + p`, `q - p`. At 32 bits two extra blocks repeat
+the last two outputs using `Posit32`. Allocate 33/65/161 cells respectively. Width is fixed at transformation
+time, not supplied by the device caller.
 
 ## Posit integer conversions (2022 standard)
 

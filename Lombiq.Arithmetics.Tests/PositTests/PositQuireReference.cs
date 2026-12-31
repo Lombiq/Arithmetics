@@ -31,6 +31,70 @@ internal static class PositQuireReference
         return segments;
     }
 
+    public static BigInteger[] ArithmeticResults(BigInteger a, BigInteger b, uint bits, int size)
+    {
+        var nar = NaR(size);
+        var p = ToQuire(bits, size);
+        return
+        [
+            a == nar ? nar : -a,
+            a == nar ? nar : BigInteger.Abs(a),
+            Combine(b, a + b),
+            Combine(b, a - b),
+            Combine(p, a + p),
+            Combine(p, a - p),
+        ];
+
+        BigInteger Combine(BigInteger right, BigInteger exact) =>
+            a == nar || right == nar || BigInteger.Abs(exact) >= -nar ? nar : exact;
+    }
+
+    public static IEnumerable<(BigInteger A, BigInteger B, uint Bits)> ArithmeticInputs(int size)
+    {
+        var nar = NaR(size);
+        var sign = 1U << (size - 1);
+        BigInteger[] edges = [nar, nar + 1, nar + 2, -1, 0, 1, -nar - 2, -nar - 1];
+        foreach (var a in edges)
+        {
+            foreach (var b in edges)
+            {
+                foreach (var bits in PositMultiplicationReference.SpecialOperands(size)) yield return (a, b, bits);
+            }
+        }
+
+        for (var bit = 64; bit < 16 * size; bit += 64)
+        {
+            var boundary = BigInteger.One << bit;
+            yield return (boundary - 1, 1, 1);
+            yield return (boundary, 1, 1);
+            yield return (-boundary, -1, sign + 1);
+            yield return (boundary - 1, -boundary, sign - 1);
+        }
+
+        // Table 1: one term below the first possible overflow count, and its predecessor.
+        var max = ToQuire(sign - 1, size);
+        var limit = BigInteger.One << ((4 * size) + 23);
+        for (var count = limit - 2; count < limit; count++)
+        {
+            yield return (count * max, max, sign - 1);
+            yield return (-count * max, max, sign + 1);
+        }
+
+        // Cancellation to zero or a single quire unit, including every posit8/16 encoding.
+        foreach (var bits in PositUnaryReference.Inputs(size))
+        {
+            var p = ToQuire(bits, size);
+            yield return (p, p + 1, bits);
+        }
+
+        // Spread seeded n-bit patterns over all 16 fields of the signed integer.
+        var repeat = ((BigInteger.One << (16 * size)) - 1) / ((BigInteger.One << size) - 1);
+        foreach (var (left, right) in PositMultiplicationReference.SeededPairs(size, countPerKind: 512))
+        {
+            yield return (nar + (left * repeat), nar + (right * repeat), right);
+        }
+    }
+
     public static IEnumerable<BigInteger> QuireInputs(int size)
     {
         yield return 0;
