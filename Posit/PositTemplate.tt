@@ -2137,7 +2137,6 @@ string GenerateToQuire(string type, int size)
 string GenerateIntegerMembers(string type, string storage, int size)
 {
     var code = new StringBuilder();
-    var word = new E2Word(size, 64);
     var unsignedTypes = new[] { "byte", "ushort", "uint", "ulong" };
     var signedTypes = new[] { "sbyte", "short", "int", "long" };
     for (var i = 0; i < unsignedTypes.Length; i++)
@@ -2164,46 +2163,135 @@ string GenerateIntegerMembers(string type, string storage, int size)
         }
     }
 
-    code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
-    code.AppendLine("        private static " + storage + " FromIntegerBits(ulong bits, ulong signBit, bool signed)");
-    code.AppendLine("        {");
-    code.AppendLine("            if (bits == signBit) return NaRBitMask;");
-    code.AppendLine("            if (bits == 0) return EmptyBitMask;");
+    foreach (var signed in new[] { true, false })
+    {
+        var native = signed ? "nint" : "nuint";
+        var small = signed ? "int" : "uint";
+        var large = signed ? "long" : "ulong";
+        var wide = signed ? "Int128" : "UInt128";
+        var flag = signed ? "true" : "false";
+        code.AppendLine("        public " + type + "(" + native + " value) =>");
+        code.AppendLine("            this = " + native + ".Size == 4 ? new " + type + "((" + small + ")value) : new " + type + "((" + large + ")value);");
+        code.AppendLine();
+        code.AppendLine("        public static explicit operator " + native + "(" + type + " x) =>");
+        code.AppendLine("            (" + native + ")(" + native + ".Size == 4 ? (" + small + ")x : (" + large + ")x);");
+        code.AppendLine();
+        code.AppendLine("        public " + type + "(" + wide + " value) =>");
+        code.AppendLine("            this = FromInt128Bits((ulong)value, (ulong)(value >> 64), signed: " + flag + ");");
+        code.AppendLine();
+        code.AppendLine("        public static explicit operator " + wide + "(" + type + " x)");
+        code.AppendLine("        {");
+        code.AppendLine("            var low = x.ToInt128Bits(signed: " + flag + ", out var high);");
+        code.AppendLine("            return ((" + wide + ")high << 64) | low;");
+        code.AppendLine("        }");
+        code.AppendLine();
+    }
+
+    // Specialize at generation time so narrow hardware paths never allocate or shift a second limb.
+    var word = new E2Word(size, 64);
+    AppendIntegerKernels(code, type, storage, word, false);
     code.AppendLine();
-    code.AppendLine("            const ulong topBit = 1UL << 63;");
-    code.AppendLine("            var negative = signed && bits > signBit;");
-    code.AppendLine("            // Subtraction modulo 2^64 also covers a 64-bit source (signBit << 1 is then zero).");
-    code.AppendLine("            var significand = negative ? (signBit << 1) - bits : bits;");
-    code.AppendLine("            var scale = 63;");
+    AppendIntegerKernels(code, type, storage, word, true);
+    return code.ToString();
+}
+
+void AppendIntegerKernels(StringBuilder code, string type, string storage, E2Word word, bool wide)
+{
+    code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+    if (wide)
+    {
+        code.AppendLine("        public static " + type + " FromInt128Bits(ulong low, ulong high, bool signed)");
+        code.AppendLine(@"        {
+            const ulong topBit = 1UL << 63;
+            if (high == topBit && low == 0) return new " + type + @"(NaRBitMask, fromBitMask: true);
+            if ((high | low) == 0) return new " + type + @"(EmptyBitMask, fromBitMask: true);
+
+            var negative = signed && high >= topBit;
+            if (negative)
+            {
+                high = low == 0 ? 0UL - high : ~high;
+                low = 0UL - low;
+            }
+
+            var significand = high == 0 ? low : high;
+            var tail = high == 0 ? 0UL : low;
+            var scale = high == 0 ? 63 : 127;");
+    }
+    else
+    {
+        code.AppendLine("        private static " + storage + " FromIntegerBits(ulong bits, ulong signBit, bool signed)");
+        code.AppendLine(@"        {
+            if (bits == signBit) return NaRBitMask;
+            if (bits == 0) return EmptyBitMask;
+
+            const ulong topBit = 1UL << 63;
+            var negative = signed && bits > signBit;
+            // Subtraction modulo 2^64 also covers a 64-bit source (signBit << 1 is then zero).
+            var significand = negative ? (signBit << 1) - bits : bits;
+            var scale = 63;");
+    }
     code.AppendLine("            while (significand < topBit)");
     code.AppendLine("            {");
-    code.AppendLine("                significand <<= 1;");
+    if (wide)
+    {
+        code.AppendLine("                significand = (significand << 1) | (tail >> 63);");
+        code.AppendLine("                tail <<= 1;");
+    }
+    else code.AppendLine("                significand <<= 1;");
     code.AppendLine("                scale--;");
     code.AppendLine("            }");
     code.AppendLine();
-    AppendE2Rounding(code, word, "significand", false, "(significand & uint.MaxValue) != 0", new[]
+    var sticky = (wide ? "tail != 0 || " : "") + "(significand & uint.MaxValue) != 0";
+    AppendE2Rounding(code, word, "significand", false, sticky, new[]
     {
-        "At most 18 bits fall off (scale <= 63). The entire low half is below the U1 bit,",
-        "so its OR preserves all such bits without turning a tie into a round-up.",
+        wide ? "At most 32 bits fall off (scale < 120). The tail and low half lie below the U1 bit," :
+            "At most 18 bits fall off (scale <= 63). The entire low half is below the U1 bit,",
+        wide ? "so their OR preserves every discarded bit needed to distinguish a tie." :
+            "so its OR preserves all such bits without turning a tie into a round-up.",
     });
     code.AppendLine();
     code.AppendLine("            var resultBits = (" + storage + ")magnitude;");
-    code.AppendLine("            return negative ? GetTwosComplement(resultBits) : resultBits;");
+    var result = "negative ? GetTwosComplement(resultBits) : resultBits";
+    code.AppendLine("            return " + (wide ? "new " + type + "(" + result + ", fromBitMask: true)" : result) + ";");
     code.AppendLine("        }");
     code.AppendLine();
     code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
-    code.AppendLine("        private static ulong ToIntegerBits(" + storage + " bits, ulong signBit, bool signed)");
-    code.AppendLine("        {");
-    code.AppendLine("            if ((bits & (SignBitMask - 1)) == 0) return bits == EmptyBitMask ? 0UL : signBit;");
-    code.AppendLine();
-    code.AppendLine("            const ulong topBit = 1UL << 63;");
+    if (wide)
+    {
+        code.AppendLine(@"        public ulong ToInt128Bits(bool signed, out ulong high)
+        {
+            var bits = PositBits;
+            const ulong topBit = 1UL << 63;
+            high = 0;
+            if ((bits & (SignBitMask - 1)) == 0)
+            {
+                if (bits == NaRBitMask) high = topBit;
+                return 0;
+            }");
+        code.AppendLine();
+    }
+    else
+    {
+        code.AppendLine("        private static ulong ToIntegerBits(" + storage + " bits, ulong signBit, bool signed)");
+        code.AppendLine("        {");
+        code.AppendLine("            if ((bits & (SignBitMask - 1)) == 0) return bits == EmptyBitMask ? 0UL : signBit;");
+        code.AppendLine();
+        code.AppendLine("            const ulong topBit = 1UL << 63;");
+    }
     code.AppendLine("            var negative = (bits & SignBitMask) != 0;");
     code.AppendLine("            ulong value = negative ? GetTwosComplement(bits) : bits;");
     AppendE2OperandDecoding(code, word, "value");
     code.AppendLine("            ulong magnitude;");
     code.AppendLine("            if (valueScale >= 64)");
     code.AppendLine("            {");
-    code.AppendLine("                magnitude = signBit;");
+    if (wide)
+    {
+        code.AppendLine(@"                // Scales 64..120 are already integral. Split the aligned significand across both limbs.
+                var aligned = valueSignificand << (65 - Size);
+                high = aligned >> (127 - valueScale);
+                magnitude = aligned << (valueScale - 63);");
+    }
+    else code.AppendLine("                magnitude = signBit;");
     code.AppendLine("            }");
     code.AppendLine("            else if (valueScale < 0)");
     code.AppendLine("            {");
@@ -2222,12 +2310,27 @@ string GenerateIntegerMembers(string type, string storage, int size)
     code.AppendLine("                }");
     code.AppendLine("            }");
     code.AppendLine();
-    code.AppendLine("            // The signed minimum has the same bits as the out-of-range sentinel.");
-    code.AppendLine("            var limit = signed ? signBit - 1 : signBit | (signBit - 1);");
-    code.AppendLine("            var result = negative ? 0UL - magnitude : magnitude;");
-    code.AppendLine("            return magnitude > limit || (!signed && negative && magnitude != 0) ? signBit : result;");
+    if (wide)
+    {
+        code.AppendLine(@"            // Every finite magnitude fits Int128; only a negative nonzero integer is outside UInt128.
+            if (!negative || (high | magnitude) == 0) return magnitude;
+            if (!signed)
+            {
+                high = topBit;
+                return 0;
+            }
+
+            high = magnitude == 0 ? 0UL - high : ~high;
+            return 0UL - magnitude;");
+    }
+    else
+    {
+        code.AppendLine("            // The signed minimum has the same bits as the out-of-range sentinel.");
+        code.AppendLine("            var limit = signed ? signBit - 1 : signBit | (signBit - 1);");
+        code.AppendLine("            var result = negative ? 0UL - magnitude : magnitude;");
+        code.AppendLine("            return magnitude > limit || (!signed && negative && magnitude != 0) ? signBit : result;");
+    }
     code.AppendLine("        }");
-    return code.ToString();
 }
 
 string GenerateIeeeMembers(string type, string storage, int size)

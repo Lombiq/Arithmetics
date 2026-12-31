@@ -196,8 +196,11 @@ namespace Lombiq.Arithmetics.Tests
                 new <#= structName #>((sbyte)bits).PositBits, new <#= structName #>((byte)bits).PositBits,
                 new <#= structName #>((short)bits).PositBits, new <#= structName #>((ushort)bits).PositBits,
                 new <#= structName #>((int)bits).PositBits, new <#= structName #>((uint)bits).PositBits,
-                new <#= structName #>((long)bits).PositBits, new <#= structName #>(bits).PositBits,
-            ], bits => new <#= structName #>((<#= underLyingStructureName[i] #>)bits, fromBitMask: true));
+                new <#= structName #>((long)bits).PositBits, new <#= structName #>((ulong)bits).PositBits,
+                new <#= structName #>((System.Int128)bits).PositBits, new <#= structName #>(bits).PositBits,
+                new <#= structName #>((nint)bits).PositBits, new <#= structName #>((nuint)bits).PositBits,
+            ], bits => new <#= structName #>((<#= underLyingStructureName[i] #>)bits, fromBitMask: true),
+            value => ((System.Int128)value, (System.UInt128)value, (nint)value, (nuint)value));
 
 <# } #>
         [Fact]

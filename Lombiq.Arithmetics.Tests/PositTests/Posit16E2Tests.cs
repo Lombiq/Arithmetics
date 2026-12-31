@@ -126,8 +126,11 @@ namespace Lombiq.Arithmetics.Tests
                 new Posit16E2((sbyte)bits).PositBits, new Posit16E2((byte)bits).PositBits,
                 new Posit16E2((short)bits).PositBits, new Posit16E2((ushort)bits).PositBits,
                 new Posit16E2((int)bits).PositBits, new Posit16E2((uint)bits).PositBits,
-                new Posit16E2((long)bits).PositBits, new Posit16E2(bits).PositBits,
-            ], bits => new Posit16E2((ushort)bits, fromBitMask: true));
+                new Posit16E2((long)bits).PositBits, new Posit16E2((ulong)bits).PositBits,
+                new Posit16E2((System.Int128)bits).PositBits, new Posit16E2(bits).PositBits,
+                new Posit16E2((nint)bits).PositBits, new Posit16E2((nuint)bits).PositBits,
+            ], bits => new Posit16E2((ushort)bits, fromBitMask: true),
+            value => ((System.Int128)value, (System.UInt128)value, (nint)value, (nuint)value));
 
         [Fact]
         public void Posit16E2_IntConversionIsCorrect()

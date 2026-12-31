@@ -113,8 +113,9 @@ respectively for either direction. The hardware layout fixes the width; it does 
 
 ## Posit integer conversions (2022 standard)
 
-`Posit8E2`, `Posit16E2`, `Posit32E2` and `Posit32` accept `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long`
-and `ulong` constructors and convert back by explicit cast or the corresponding `IConvertible` method.
+`Posit8E2`, `Posit16E2`, `Posit32E2` and `Posit32` accept `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long`,
+`ulong`, `Int128`, `UInt128`, `nint` and `nuint` constructors and convert back by explicit cast. The fixed 8-64-bit
+types also have corresponding `IConvertible` methods.
 Section 6.4 reserves the input bit pattern with only the top bit set, **even for unsigned types**.
 For example, `new Posit32((byte)128)` is NaR, but `new Posit32(128)` is 128. To supply that numeric value, widen
 the integer first. For an existing posit encoding, use `fromBitMask: true` to bypass numerical conversion.
@@ -131,6 +132,21 @@ The SDK's `PositIntegerConversionCalculator` uses 21 32-bit cells per call. Cell
 (low word first), cell 2 an independent posit encoding. Cells 3-10 return posits for the low 8, 16, 32 and
 64 bits, signed then unsigned at each width. Cells 11-20 return integers in that order (zero-extended raw bits,
 low word first). The same generated kernels serve both 32-bit posit types.
+
+`nint` and `nuint` use the **process** width, not the OS or FPGA width. For hardware, use the matching
+fixed-width conversions in `PositIntegerConversionCalculator` on every target:
+
+| .NET process | Native formats | Integer input cells | Posit output cells | Integer output cells |
+| --- | --- | --- | --- | --- |
+| 32-bit (e.g. x86) | `int`, `uint` | 0 | 7, 8 | 15, 16 |
+| 64-bit (e.g. x64) | `long`, `ulong` | 0-1 | 9, 10 | 17-18, 19-20 |
+
+For 128-bit hardware conversions use `FromInt128Bits(ulong low, ulong high, bool signed)` and
+`ToInt128Bits(bool signed, out ulong high)` (returns the low limb). Supply raw two's-complement bits for signed
+values. Both limbs participate in rounding; for example, posit32 rounds 2^118 to `0x7FFFFFFE` but 2^118 + 1
+to `0x7FFFFFFF`. The SDK's `PositWideIntegerConversionCalculator` takes 11 cells: 0-3 hold the integer,
+4 an independent posit and 5 the signed flag (0 unsigned, 1 signed) for both directions. Cell 6 returns the
+posit, cells 7-10 the integer, low word first. Transform both integer samples with method inlining disabled.
 
 ## Posit IEEE binary conversions (2022 standard)
 
