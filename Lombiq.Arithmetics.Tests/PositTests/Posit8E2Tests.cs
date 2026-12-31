@@ -31,6 +31,32 @@ namespace Lombiq.Arithmetics.Tests
         }
 
         [Fact]
+        public void Exp2MatchesCertifiedReferenceForEveryInput()
+        {
+            for (uint bits = 0; bits <= byte.MaxValue; bits++)
+            {
+                var input = new Posit8E2((byte)bits, fromBitMask: true);
+                var expected = PositExp2Reference.Exp2(bits);
+                var actual = Posit8E2.Exp2(input).PositBits;
+                Xunit.Assert.True(expected == actual, $"Exp2(0x{bits:X2}): expected 0x{expected:X2}, got 0x{actual:X2}.");
+            }
+        }
+
+        [Theory]
+        [InlineData(0x80U, 0x80U)] // NaR
+        [InlineData(0x00U, 0x40U)] // 2^0 = 1
+        [InlineData(0x38U, 0x43U)] // 21/16 < sqrt(2) < 23/16
+        [InlineData(0xC8U, 0x3BU)] // 21/32 < 1/sqrt(2) < 23/32
+        [InlineData(0x61U, 0x7EU)] // 2^20
+        [InlineData(0x62U, 0x7FU)] // 2^24 = maxPos
+        [InlineData(0x63U, 0x7FU)] // 2^28
+        [InlineData(0x9FU, 0x02U)] // 2^-20
+        [InlineData(0x9EU, 0x01U)] // 2^-24 = minPos
+        [InlineData(0x9DU, 0x01U)] // 2^-28
+        public void Exp2ReferenceMatchesHandDerivedValues(uint bits, uint expected) =>
+            Xunit.Assert.Equal(expected, PositExp2Reference.Exp2(bits));
+
+        [Fact]
         public void EncodingAndComparisonsMatchStandard() =>
             PositEncodingTests.VerifySurface(
                 8,

@@ -1062,6 +1062,54 @@ namespace Lombiq.Arithmetics
 
         #endregion
 
+        /// <summary>Returns 2 raised to the input, rounded once per Posit Standard (2022), sections 4.1 and 5.5.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Posit8E2 Exp2(Posit8E2 input)
+        {
+            // Each word holds eight certified outputs, lowest input first in the low byte. See PositExp2Reference.
+            // Use ranges: equality chains can decompile to a switch, losing the selected word in Hastlayer.
+            var block = input.PositBits >> 3;
+            ulong word;
+            if (block < 8)
+            {
+                if (block < 4) word = 0x4040404040404040UL;
+                else if (block < 5) word = 0x4141414140404040UL;
+                else if (block < 6) word = 0x4141414141414141UL;
+                else if (block < 7) word = 0x4343434242424242UL;
+                else word = 0x4747464545444443UL;
+            }
+            else if (block < 16)
+            {
+                if (block < 9) word = 0x4F4D4C4B4A4A4948UL;
+                else if (block < 10) word = 0x5D5B5A5855535250UL;
+                else if (block < 11) word = 0x6E6C6A6866646260UL;
+                else if (block < 12) word = 0x7B7A797876747270UL;
+                else if (block < 13) word = 0x7F7F7F7F7F7F7E7CUL;
+                else word = 0x7F7F7F7F7F7F7F7FUL;
+            }
+            else if (block < 24)
+            {
+                if (block < 17) word = 0x0101010101010180UL;
+                else if (block < 19) word = 0x0101010101010101UL;
+                else if (block < 20) word = 0x0201010101010101UL;
+                else if (block < 21) word = 0x0E0C0A0807060504UL;
+                else if (block < 22) word = 0x1E1C1A1816141210UL;
+                else if (block < 23) word = 0x2D2B2A2825232220UL;
+                else word = 0x3735343332323130UL;
+            }
+            else
+            {
+                if (block < 25) word = 0x3B3A3A3A39393838UL;
+                else if (block < 26) word = 0x3D3D3D3C3C3C3C3BUL;
+                else if (block < 27) word = 0x3F3E3E3E3E3E3E3DUL;
+                else if (block < 28) word = 0x3F3F3F3F3F3F3F3FUL;
+                else if (block < 29) word = 0x40404040403F3F3FUL;
+                else word = 0x4040404040404040UL;
+            }
+
+            return new Posit8E2((byte)(word >> ((input.PositBits & 7) << 3)), fromBitMask: true);
+        }
+
         #region Fused operations
 
         public static Posit8E2 FusedSum(Posit8E2[] posits)

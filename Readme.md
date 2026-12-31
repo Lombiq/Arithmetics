@@ -159,6 +159,14 @@ ignored the division remainder, and the generated E2 types did not check for a N
 keep their former division. Independent exact-rational tests exhaust all posit8 pairs and cover 16/32-bit ties,
 remainder-decided rounding, saturation and seeded pairs.
 
+## Posit8 binary exponential (2022 standard)
+
+`Posit8E2.Exp2(x)` returns 2 raised to x, rounded once under sections 4.1 and 5.5. NaR propagates, zero gives one,
+inputs at or below -24 give minPos, and inputs at or above 24 give maxPos. Software and Hastlayer use the same
+packed lookup table. Independent tests certify every entry using exact integer powers or outward-rounded dyadic
+square-root bounds. See the [certificate and table provenance](.scratch/posit-2022-compliance/issues/17-certified-exp2-posit8.md#comments).
+This API currently covers only `Posit8E2`.
+
 ## Contributing and support
 
 Bug reports, feature requests, comments, questions, code contributions, and love letters are warmly welcome, please do so via GitHub issues and pull requests. Please adhere to our [open-source guidelines](https://lombiq.com/open-source-guidelines) while doing so.
