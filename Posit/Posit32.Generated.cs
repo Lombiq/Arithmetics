@@ -1,4 +1,6 @@
-﻿using System.Runtime.CompilerServices;
+﻿using System;
+using System.Globalization;
+using System.Runtime.CompilerServices;
 
 namespace Lombiq.Arithmetics
 {
@@ -693,5 +695,58 @@ namespace Lombiq.Arithmetics
             return magnitude > limit || (!signed && negative && magnitude != 0) ? signBit : result;
         }
 
+        public static partial Posit32 Parse(string number)
+        {
+            var characters = PositDecimal.GetCharacters(number, CultureInfo.InvariantCulture);
+            var result = ParseDecimal(characters, characters.Length, out var status);
+            if (status != PositDecimal.Success) throw new FormatException("Invalid posit decimal input.");
+            return result;
+        }
+
+        public static partial bool TryParse(string number, out Posit32 positResult)
+        {
+            positResult = default;
+            if (number == null || number.Length > PositDecimal.Capacity) return false;
+            var characters = PositDecimal.GetCharacters(number, CultureInfo.InvariantCulture);
+            positResult = ParseDecimal(characters, characters.Length, out var status);
+            return status == PositDecimal.Success;
+        }
+
+        /// <summary>Parses ASCII codes, returning a <see cref="PositDecimal"/> status separately from the value.</summary>
+        public static Posit32 ParseDecimal(uint[] characters, int length, out int status)
+        {
+            var significand = PositDecimal.Read(characters, length, out status, out var isNaR, out var negative, out var scale);
+            if (significand == 0) return new Posit32(isNaR ? NaRBitMask : EmptyBitMask, fromBitMask: true);
+
+            const ulong topBit = 1UL << 63;
+            ulong magnitude;
+            if (scale >= 120)
+            {
+                magnitude = SignBitMask - 1;
+            }
+            else if (scale < -120)
+            {
+                magnitude = 1;
+            }
+            else
+            {
+                // The low sticky bit stays below U1 but survives even the longest regime shift (31).
+                var regimeK = scale >> 2;
+                var regime = regimeK >= 0 ? ~(ulong.MaxValue >> (regimeK + 1)) : topBit >> -regimeK;
+                var regimeLength = regimeK >= 0 ? regimeK + 2 : 1 - regimeK;
+                var exponentAndFraction = ((ulong)(scale & 3) << 62) |
+                    ((((ulong)significand << 32) & (topBit - 1)) >> 1);
+                var encoding = regime | (exponentAndFraction >> regimeLength);
+                magnitude = encoding >> 33;
+                if ((encoding & (1UL << 32)) != 0 &&
+                    ((encoding & ((1UL << 32) - 1)) != 0 || (magnitude & 1) != 0))
+                {
+                    magnitude++;
+                }
+            }
+
+            var bits = (uint)magnitude;
+            return new Posit32(negative ? GetTwosComplement(bits) : bits, fromBitMask: true);
+        }
     }
 }
