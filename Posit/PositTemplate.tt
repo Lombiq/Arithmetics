@@ -1,0 +1,3496 @@
+<#@ template debug="true" hostSpecific="true" #>
+<#@ output extension=".cs" #>
+<#@ include file="../CodeGeneration/TemplateFileManager.ttinclude" #>
+<#@ import namespace="System.Globalization" #>
+<#@ import namespace="System.Text" #>
+<# 
+var templateFileManager = new TemplateFileManager(GenerationEnvironment, Host.TemplateFile);
+var positSizes = new byte[] { 8, 16, 32, 64 };
+var underlyingStructNames = new string[] { "byte", "ushort", "uint", "ulong", "BitMask" };
+
+for (var i = 0; i < 3; i++)
+{
+    for (var maximumExponentSize = 0; maximumExponentSize <= 4; maximumExponentSize++)
+    {
+        var positSize = positSizes[i];
+        var underlyingStructName = underlyingStructNames[i];
+        var positStructName = string.Format(CultureInfo.InvariantCulture, "Posit{0}E{1}", positSize, maximumExponentSize);
+
+        var nextUnderlyingStructName = underlyingStructNames[i + 1];
+        var castToNextUnderlyingStructnameIfAtLeastLong = i >= 2 ? "(" + nextUnderlyingStructName + ")" : string.Empty;
+
+        var quireSize = 1;
+        while (quireSize < (4 * positSize - 8) * (1 << maximumExponentSize) + 31)
+        {
+             quireSize <<= 1;
+        }
+
+        templateFileManager.StartNewFile(positStructName + ".cs");
+#>
+using System;
+using System.Globalization;
+using System.Runtime.CompilerServices;
+
+namespace Lombiq.Arithmetics
+{
+    public readonly struct <#= positStructName #> : IComparable, IConvertible, IFormattable, IEquatable<<#= positStructName #>>, IComparable<<#= positStructName #>>
+    {
+        public <#= underlyingStructName #> PositBits { get; }
+
+        #region Posit structure
+
+        public const byte MaximumExponentSize = <#= maximumExponentSize #>;
+
+        public const byte Size = <#= positSize #>;
+
+        public const uint Useed = 1 << (1 << MaximumExponentSize);
+
+        public const byte FirstRegimeBitIndex = Size - 2;
+
+        public const byte FirstRegimeBitPosition = Size - 1;
+
+        public const byte SizeMinusFixedBits = Size - 2 - MaximumExponentSize;
+
+        public const ushort QuireSize = <#= quireSize #>;
+
+        public const short QuireFractionSize = ((4 * Size) - 8) * (1 << MaximumExponentSize) / 2;
+
+        #endregion
+
+        #region Posit Masks
+
+        public const <#= underlyingStructName #> SignBitMask = (<#= underlyingStructName #>)1 << (Size - 1);
+
+        public const <#= underlyingStructName #> FirstRegimeBitBitMask = 1 << (Size - 2);
+
+        public const <#= underlyingStructName #> EmptyBitMask = 0;
+
+        public const <#= underlyingStructName #> MaxValueBitMask = <#= underlyingStructName #>.MaxValue - SignBitMask;
+
+        public const <#= underlyingStructName #> MinPositiveValueBitMask = 1;
+
+        public const <#= underlyingStructName #> NaNBitMask = SignBitMask;
+
+        public const uint Float32ExponentMask = 0x_7f80_0000;
+
+        public const uint Float32FractionMask = 0x_007f_ffff;
+
+        public const uint Float32HiddenBitMask = 0x_0080_0000;
+
+        public const uint Float32SignBitMask = 0x_8000_0000;
+
+        public const ulong Double64FractionMask = 0x000F_FFFF_FFFF_FFFF;
+
+        public const ulong Double64ExponentMask = 0x7FF0_0000_0000_0000;
+
+        public const ulong Double64HiddenBitMask = 0x0010_0000_0000_0000;
+
+        #endregion
+
+        #region Posit constructors
+
+        public <#= positStructName #>(<#= underlyingStructName #> bits, bool fromBitMask) =>
+            PositBits = fromBitMask ? bits : new <#= positStructName #>(bits).PositBits;
+
+<# if (maximumExponentSize == 2) { #>
+<#= GenerateQuireConstructor(positStructName, underlyingStructName, positSize) #>
+<# } else { #>
+        public <#= positStructName #>(Quire q)
+        {
+            PositBits = NaNBitMask;
+            var sign = false;
+            var positionOfMostSigniFicantOne = QuireSize - 1;
+            var firstSegment = (ulong)(q >> (QuireSize - 64));
+
+            if (firstSegment >= 0x8000_0000_0000_0000)
+            {
+                q = ~q;
+                q += 1;
+                sign = true;
+            }
+
+            firstSegment = (ulong)(q >> (QuireSize - 64));
+            while (firstSegment < 0x8000_0000_0000_0000 && positionOfMostSigniFicantOne > 0)
+            {
+                q <<= 1;
+                positionOfMostSigniFicantOne -= 1;
+                firstSegment = (ulong)(q >> (QuireSize - 64));
+            }
+
+            var scaleFactor = positionOfMostSigniFicantOne - QuireFractionSize;
+            if (positionOfMostSigniFicantOne == 0)
+            {
+                PositBits = 0;
+
+                return;
+            }
+
+<#
+if (maximumExponentSize != 0)
+{
+#>
+            var resultRegimeKValue = scaleFactor / (1 << MaximumExponentSize);
+            var resultExponentBits = (<#= underlyingStructName #>)(scaleFactor % (1 << MaximumExponentSize));
+
+            if (resultExponentBits < 0)
+            {
+                resultRegimeKValue -= 1;
+                resultExponentBits += 1 << MaximumExponentSize;
+            }
+
+<#
+}
+else // TODO: Check if this assignment should be a condition in the generated code rather than the template.
+{
+#>
+            var resultRegimeKValue = scaleFactor;
+<#
+}
+#>
+            PositBits = AssemblePositBitsWithRounding(
+                sign,
+                resultRegimeKValue,
+<#
+if (maximumExponentSize != 0)
+{
+#>
+                resultExponentBits,
+<#
+}
+#>
+                (<#= underlyingStructName #>)(q >> (QuireSize - Size)));
+        }
+<# } #>
+
+<# if (maximumExponentSize == 2) { #>
+<#= GenerateIntegerMembers(positStructName, underlyingStructName, positSize) #>
+<#= GenerateIeeeMembers(positStructName, underlyingStructName, positSize) #>
+<# } else { #>
+        public <#= positStructName #>(uint value)
+        {
+            if (value == 0)
+            {
+                PositBits = (<#= underlyingStructName #>)value;
+                return;
+            }
+
+<#
+if (maximumExponentSize == 0)
+{
+#>
+            var kValue = (byte)(PositHelper.GetMostSignificantOnePosition(value) - 1);
+<#
+}
+else
+{
+#>
+            var exponentValue = (byte)(PositHelper.GetMostSignificantOnePosition(value) - 1);
+
+            byte kValue = 0;
+            while (exponentValue >= 1 << MaximumExponentSize && kValue < Size - 1)
+            {
+                exponentValue -= 1 << MaximumExponentSize;
+                kValue++;
+            }
+
+<#
+}
+#>
+            if (kValue > (Size - 2))
+            {
+                kValue = Size - 2;
+<#
+if (maximumExponentSize != 0)
+{
+#>
+                exponentValue = 0;
+<#
+}
+#>
+            }
+
+            PositBits = AssemblePositBitsWithRounding(
+                signBit: false,
+                kValue,
+<#
+if (maximumExponentSize != 0)
+{
+#>
+                exponentValue,
+<#
+}
+#>
+                value);
+        }
+
+        public <#= positStructName #>(int value) =>
+            PositBits = value >= 0
+                ? new <#= positStructName #>((uint)value).PositBits
+                : GetTwosComplement(new <#= positStructName #>((uint)-value).PositBits);
+
+        public <#= positStructName #>(ulong value)
+        {
+            if (value == 0)
+            {
+                PositBits = (<#= underlyingStructName #>)value;
+
+                return;
+            }
+
+<#
+if (maximumExponentSize == 0)
+{
+#>
+            var kValue = (byte)(PositHelper.GetMostSignificantOnePosition(value) - 1);
+<#
+}
+else
+{
+#>
+            var exponentValue = (byte)(PositHelper.GetMostSignificantOnePosition(value) - 1);
+
+            byte kValue = 0;
+            while (exponentValue >= 1 << MaximumExponentSize && kValue < Size - 1)
+            {
+                exponentValue -= 1 << MaximumExponentSize;
+                kValue++;
+            }
+
+<#
+}
+#>
+            if (kValue > (Size - 2))
+            {
+                kValue = Size - 2;
+<#
+if (maximumExponentSize != 0)
+{
+#>
+                exponentValue = 0;
+<#
+}
+#>
+            }
+
+            PositBits = AssemblePositBitsWithRounding(
+                signBit: false,
+                kValue,
+<#
+if (maximumExponentSize != 0)
+{
+#>
+                exponentValue,
+<#
+}
+#>
+                value);
+        }
+
+        public <#= positStructName #>(long value) =>
+            PositBits = value >= 0
+                ? new <#= positStructName #>((ulong)value).PositBits
+                : GetTwosComplement(new <#= positStructName #>((ulong)-value).PositBits);
+
+        public <#= positStructName #>(float floatBits)
+        {
+            PositBits = NaNBitMask;
+
+            if (float.IsInfinity(floatBits) || float.IsNaN(floatBits))
+            {
+                return;
+            }
+
+            if (floatBits == 0)
+            {
+                PositBits = 0;
+                return;
+            }
+
+            uint uintRepresentation;
+            unsafe
+            {
+                uint* floatPointer = (uint*)&floatBits;
+                uintRepresentation = *floatPointer;
+            }
+
+            var signBit = (uintRepresentation & Float32SignBitMask) != 0;
+            int scaleFactor = (int)((uintRepresentation << 1) >> 24) - 127;
+            var fractionBits = uintRepresentation & Float32FractionMask;
+
+            // Adding the hidden bit if it is one.
+            if (scaleFactor != -127) fractionBits += Float32HiddenBitMask;
+            else scaleFactor += 1;
+
+<#
+if (maximumExponentSize != 0)
+{
+#>
+            var regimeKValue = scaleFactor / (1 << MaximumExponentSize);
+
+            if (scaleFactor < 0) regimeKValue--;
+
+            var exponentValue = (<#= underlyingStructName #>)(scaleFactor - (regimeKValue * (1 << MaximumExponentSize)));
+            if (exponentValue == 1 << MaximumExponentSize)
+            {
+                regimeKValue++;
+                exponentValue = 0;
+            }
+
+            if (regimeKValue < -(Size - 1))
+            {
+                regimeKValue = -(Size - 1);
+                exponentValue = 0;
+            }
+
+            if (regimeKValue > (Size - 2))
+            {
+                regimeKValue = Size - 2;
+                exponentValue = 0;
+            }
+<#
+}
+else 
+{
+#>
+            var regimeKValue = scaleFactor;
+
+            if (regimeKValue < -(Size - 1)) regimeKValue = -(Size - 1);
+
+            if (regimeKValue > (Size - 2)) regimeKValue = Size - 2;
+<#
+}
+#>
+
+            PositBits = AssemblePositBitsWithRounding(
+                signBit,
+                regimeKValue,
+<#
+if (maximumExponentSize != 0)
+{
+#>
+                exponentValue,
+<#
+}
+#>
+                fractionBits);
+        }
+
+        public <#= positStructName #>(double doubleBits)
+        {
+            PositBits = NaNBitMask;
+
+            if (double.IsInfinity(doubleBits) || double.IsNaN(doubleBits))
+            {
+                return;
+            }
+
+            if (doubleBits == 0)
+            {
+                PositBits = 0;
+
+                return;
+            }
+
+            ulong ulongRepresentation;
+            unsafe
+            {
+                ulong* doublePointer = (ulong*)&doubleBits;
+                ulongRepresentation = *doublePointer;
+            }
+
+            var signBit = (ulongRepresentation & ((ulong)Float32SignBitMask << 32)) != 0;
+            int scaleFactor = (int)((ulongRepresentation << 1) >> 53) - 1023;
+            var fractionBits = ulongRepresentation & Double64FractionMask;
+            // Adding the hidden bit if it is one.
+            if (scaleFactor != -1023) fractionBits += Double64HiddenBitMask;
+            else scaleFactor += 1;
+<#
+if (maximumExponentSize != 0)
+{
+#>
+            var regimeKValue = scaleFactor / (1 << MaximumExponentSize);
+            if (scaleFactor < 0) regimeKValue--;
+
+            var exponentValue = (<#= underlyingStructName #>)(scaleFactor - (regimeKValue * (1 << MaximumExponentSize)));
+            if (exponentValue == 1 << MaximumExponentSize)
+            {
+                regimeKValue++;
+                exponentValue = 0;
+            }
+
+            if (regimeKValue < -(Size - 1))
+            {
+                regimeKValue = -(Size - 1);
+                exponentValue = 0;
+            }
+
+            if (regimeKValue > (Size - 2))
+            {
+                regimeKValue = Size - 2;
+                exponentValue = 0;
+            }
+<#
+}
+else 
+{
+#>
+            var regimeKValue = scaleFactor;
+
+            if (regimeKValue < -(Size - 1)) regimeKValue = -(Size - 1);
+
+            if (regimeKValue > (Size - 2)) regimeKValue = Size - 2;
+<#
+}
+#>
+
+            PositBits = AssemblePositBitsWithRounding(
+                signBit,
+                regimeKValue,
+<#
+if (maximumExponentSize != 0)
+{
+#>
+                exponentValue,
+<#
+}
+#>
+                fractionBits);
+        }
+
+<# } #>
+        #endregion
+
+        #region Posit constructors for Posit conversions
+
+<#
+for (var n = i; n < 3; n++)
+{
+    if (maximumExponentSize == 0)
+    {
+#>
+        public <#= positStructName #>(bool sign, short scaleFactor, <#= underlyingStructNames[n] #> fraction) =>
+            PositBits = AssemblePositBitsWithRounding(sign, scaleFactor, fraction);
+
+<#
+    }
+    else
+    {
+#>
+        public <#= positStructName #>(bool sign, short scaleFactor, <#= underlyingStructNames[n] #> fraction)
+        {
+            var resultRegimeKValue = scaleFactor / (1 << MaximumExponentSize);
+            var resultExponentBits = scaleFactor % (1 << MaximumExponentSize);
+
+            if (resultExponentBits < 0)
+            {
+                resultRegimeKValue -= 1;
+                resultExponentBits += 1 << MaximumExponentSize;
+            }
+
+            PositBits = AssemblePositBitsWithRounding(
+                sign,
+                resultRegimeKValue,
+                (<#= underlyingStructNames[n] #>)resultExponentBits,
+                fraction);
+        }
+
+<#
+    }
+}
+#>
+        #endregion
+
+        #region Posit numeric states
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool IsPositive() => (PositBits & SignBitMask) == EmptyBitMask;
+
+<#= GenerateNaRMembers(underlyingStructName) #>
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool IsNaN() => PositBits == NaNBitMask;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool IsZero() => PositBits == EmptyBitMask;
+
+        #endregion
+
+        #region Methods to assemble Posits
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static <#= underlyingStructName #> EncodeRegimeBits(int regimeKValue)
+        {
+            <#= underlyingStructName #> regimeBits;
+            if (regimeKValue > 0)
+            {
+                regimeBits = (<#= underlyingStructName #>)((1 << (regimeKValue + 1)) - 1);
+                regimeBits <<= Size - PositHelper.GetMostSignificantOnePosition(regimeBits) - 1;
+            }
+            else
+            {
+                regimeBits = (<#= underlyingStructName #>)(FirstRegimeBitBitMask >> -regimeKValue);
+            }
+
+            return regimeBits;
+        }
+
+        public static <#= underlyingStructName #> AssemblePositBitsWithRounding(
+            bool signBit,
+            int regimeKValue,
+<#
+if (maximumExponentSize != 0)
+{
+#>
+            <#= underlyingStructName #> exponentBits,
+<#
+}
+#>
+            <#= underlyingStructName #> fractionBits)
+        {
+            if (regimeKValue >= Size - 2)
+            {
+                return signBit ? (<#= underlyingStructName #>)(SignBitMask + 1) : MaxValueBitMask;
+            }
+
+            if (regimeKValue < -(Size - 2))
+            {
+                return signBit ? <#= underlyingStructName #>.MaxValue : MinPositiveValueBitMask;
+            }
+
+            // Calculating the regime.
+            var wholePosit = EncodeRegimeBits(regimeKValue);
+
+            // Attaching the exponent.
+            var regimeLength = PositHelper.LengthOfRunOfBits(wholePosit, FirstRegimeBitPosition);
+
+            var fractionMostSignificantOneIndex = PositHelper.GetMostSignificantOnePosition(fractionBits) - 1;
+
+            // Hiding the hidden bit, as it is always 1.
+            fractionBits = PositHelper.SetZero(fractionBits, (ushort)fractionMostSignificantOneIndex);
+<#
+if (maximumExponentSize > 0)
+{
+#>
+            var exponentShiftedLeftBy = (sbyte)SizeMinusFixedBits - regimeLength;
+            wholePosit += exponentShiftedLeftBy >= 0
+                ? (<#= underlyingStructName #>)(exponentBits << exponentShiftedLeftBy)
+                : (<#= underlyingStructName #>)(exponentBits >> -exponentShiftedLeftBy);
+
+<#
+    if (maximumExponentSize == 1)
+    {
+#>        
+            if (exponentShiftedLeftBy < 0)
+            {			  
+                if (exponentBits == 1)
+                {
+                    if (fractionBits > 0)
+                    {
+                        wholePosit += 1;
+                    }
+                    else wholePosit += (byte)(wholePosit & 1);
+                }
+                else return signBit ? GetTwosComplement(wholePosit) : wholePosit;      
+            }
+<#
+    }
+    else if (maximumExponentSize > 1)
+    {
+#>
+            // Calculating rounding.
+            if (exponentShiftedLeftBy < 0)
+            {
+                exponentBits <<= Size + exponentShiftedLeftBy;
+
+                if (exponentBits < SignBitMask)
+                {
+                    return signBit ? GetTwosComplement(wholePosit) : wholePosit;
+                }
+
+                if ((exponentBits == SignBitMask) && fractionBits == 0)
+                {
+                    wholePosit += (<#= underlyingStructName #>)(wholePosit & 1);
+                }
+                else
+                {
+                    wholePosit += 1;
+                }
+
+                return signBit ? GetTwosComplement(wholePosit) : wholePosit;
+            }
+<#
+    }
+}
+#>
+
+            var fractionShiftedLeftBy = SizeMinusFixedBits - fractionMostSignificantOneIndex - regimeLength;
+
+            // Attaching the fraction.
+            wholePosit += fractionShiftedLeftBy >= 0
+                ? (<#= underlyingStructName #>)(fractionBits << fractionShiftedLeftBy)
+                : (<#= underlyingStructName #>)(fractionBits >> -fractionShiftedLeftBy);
+
+            // Calculating rounding.
+            if (fractionShiftedLeftBy < 0)
+            {
+                if (Size + fractionShiftedLeftBy >= 0)
+                {
+                    fractionBits <<= Size + fractionShiftedLeftBy;
+                }
+                else
+                {
+                    fractionBits >>= -(Size + fractionShiftedLeftBy);
+                }
+
+                if (fractionBits >= SignBitMask)
+                {
+                    if (fractionBits == SignBitMask)
+                    {
+                        wholePosit += (<#= underlyingStructName #>)(wholePosit & 1);
+                    }
+                    else
+                    {
+                        wholePosit++;
+                    }
+                }
+            }
+
+            return signBit ? GetTwosComplement(wholePosit) : wholePosit;
+        }
+
+<#
+for (var n = i + 1; n < 4; n++)
+{
+#>
+        // This method is necessary for conversions from posits wiht bigger underlying structures.
+        public static <#= underlyingStructName #> AssemblePositBitsWithRounding(
+            bool signBit,
+            int regimeKValue,
+<#
+    if (maximumExponentSize != 0)
+    {
+#>
+            <#= underlyingStructNames[n] #> exponentBits,
+<#
+    }
+#>
+            <#= underlyingStructNames[n] #> fractionBits)
+        {
+            if (regimeKValue >= Size - 2)
+            {
+                return signBit ? (<#= underlyingStructName #>)(SignBitMask + 1) : MaxValueBitMask;
+            }
+
+            if (regimeKValue < -(Size - 2))
+            {
+                return signBit ? <#= underlyingStructName #>.MaxValue : MinPositiveValueBitMask;
+            }
+
+            // Calculating the regime.
+            var wholePosit = EncodeRegimeBits(regimeKValue);
+
+            // Attaching the exponent.
+            var regimeLength = PositHelper.LengthOfRunOfBits(wholePosit, FirstRegimeBitPosition);
+
+            // Will need to be careful with this if >= Size?
+            var fractionMostSignificantOneIndex = PositHelper.GetMostSignificantOnePosition(fractionBits) - 1;
+
+            // Hiding the hidden bit as it is always 1.
+            fractionBits = PositHelper.SetZero(fractionBits, (ushort)fractionMostSignificantOneIndex);
+<#
+    if (maximumExponentSize > 0)
+    {
+#>
+            var exponentShiftedLeftBy = (sbyte)SizeMinusFixedBits - regimeLength;
+
+            wholePosit += exponentShiftedLeftBy >= 0
+                ? (<#= underlyingStructName #>)(exponentBits << exponentShiftedLeftBy)
+                : (<#= underlyingStructName #>)(exponentBits >> -exponentShiftedLeftBy);
+
+<#
+        if (maximumExponentSize == 1)
+        {
+#>
+            // Calculating rounding.			
+            if (exponentShiftedLeftBy < 0) // Our only exponent bit is lost.
+            {
+              
+                if (exponentBits == 1)
+                {
+                    if (fractionBits > 0) //This is correct and should be tested in the case of other MaximumExponentSizes too.
+                    {
+                        wholePosit += 1;
+                    }
+                    else wholePosit += (<#= underlyingStructName #>)(wholePosit & 1);
+                }
+                else return signBit ? GetTwosComplement(wholePosit) : wholePosit;                  
+            }
+<#
+        }
+        else
+        {
+#>
+            // Calculating rounding.
+            // The exponent is shifted to the right, so no fraction bits will fit in the number.
+            if (exponentShiftedLeftBy < 0)
+            {
+                // This places the first exponent bit that won't fit to the Most Significant Position.
+                exponentBits <<= Size + exponentShiftedLeftBy;
+
+                if ((<#= underlyingStructName #>)exponentBits < SignBitMask)
+                {
+                    // The first non-fitting exponent bit is zero, so we dont round up.
+                    return signBit ? GetTwosComplement(wholePosit) : wholePosit;
+                }
+
+                if (((<#= underlyingStructName #>)exponentBits == SignBitMask) && (fractionBits == 0))
+                {
+                    wholePosit += (<#= underlyingStructName #>)(wholePosit & 1);
+                }
+                else
+                {
+                    // The first non fitting exponent bit is one, and the others are not all 0s, so we round up.
+                    wholePosit += 1;
+                }
+
+                return signBit ? GetTwosComplement(wholePosit) : wholePosit;
+            }
+<#
+        }
+    }
+#>
+
+            var fractionShiftedLeftBy = SizeMinusFixedBits - fractionMostSignificantOneIndex - regimeLength;
+
+            // Attaching the fraction.
+            // The casts should be OK because fractionBits will still be testable to decide rounding.
+            wholePosit += fractionShiftedLeftBy >= 0
+                ? (<#= underlyingStructName #>)(fractionBits << fractionShiftedLeftBy)
+                : (<#= underlyingStructName #>)(fractionBits >> -fractionShiftedLeftBy);
+
+            // Calculating rounding.
+            // There are lost fraction bits.
+            if (fractionShiftedLeftBy < 0)
+            {
+                if (<#= positSizes[n] #> + fractionShiftedLeftBy >= 0)
+                {
+                    fractionBits <<= <#= positSizes[n] #> + fractionShiftedLeftBy;
+                }
+                else
+                {
+                    fractionBits >>= -(<#= positSizes[n] #> + fractionShiftedLeftBy);
+                }
+
+                if (fractionBits >= ((<#= underlyingStructNames[n] #>)1 << (<#= positSizes[n] #> - 1)))
+                {
+                    if (fractionBits == ((<#= underlyingStructNames[n] #>)1 << (<#= positSizes[n] #> - 1)))
+                    {
+                        wholePosit += (<#= underlyingStructName #>)(wholePosit & 1);
+                    }
+                    else
+                    {
+                        wholePosit++;
+                    }
+                }
+            }
+
+            return signBit ? GetTwosComplement(wholePosit) : wholePosit;
+        }
+<#
+}
+#>
+
+        #endregion
+
+        #region Methods to handle parts of the Posit
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public sbyte GetRegimeKValue()
+        {
+            var bits = IsPositive() ? PositBits : GetTwosComplement(PositBits);
+            var lengthOfRunOfBits = PositHelper.LengthOfRunOfBits(bits, FirstRegimeBitPosition);
+
+            return (bits & FirstRegimeBitBitMask) == EmptyBitMask
+                ? (sbyte)-lengthOfRunOfBits
+                : (sbyte)(lengthOfRunOfBits - 1);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public sbyte GetRegimeKValueWithoutSignCheck(byte lengthOfRunOfBits) =>
+            (PositBits & FirstRegimeBitBitMask) == EmptyBitMask
+                ? (sbyte)-lengthOfRunOfBits
+                : (sbyte)(lengthOfRunOfBits - 1);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public short CalculateScaleFactor()
+        {
+            var regimeKvalue = GetRegimeKValue();
+
+            return (regimeKvalue == -FirstRegimeBitPosition)
+                ? (short)0
+<#
+if (maximumExponentSize > 0)
+{
+#>
+                : (short)((regimeKvalue * (1 << MaximumExponentSize)) + GetExponentValue());
+<#
+}
+else
+{
+#>
+                : (short)(regimeKvalue * (1 << MaximumExponentSize));
+<#
+}
+#>
+        }
+<#
+if (maximumExponentSize > 0)
+{
+#>
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public byte ExponentSize()
+        {
+            var bits = IsPositive() ? PositBits : GetTwosComplement(PositBits);
+            var lengthOfRunOfBits = PositHelper.LengthOfRunOfBits(bits, FirstRegimeBitPosition);
+            byte result;
+
+            if (lengthOfRunOfBits + 2 <= Size)
+            {
+                result = Size - (lengthOfRunOfBits + 2) > MaximumExponentSize
+                     ? MaximumExponentSize : (byte)(Size - (lengthOfRunOfBits + 2));
+            }
+            else
+            {
+                result = (byte)(Size - lengthOfRunOfBits - 1);
+            }
+
+            return result;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public uint GetExponentValue()
+        {
+            var exponentMask = IsPositive() ? PositBits : GetTwosComplement(PositBits);
+            var exponentSize = ExponentSize();
+
+            exponentMask = (<#= underlyingStructName #>)((<#= underlyingStructName #>)((exponentMask >> (int)FractionSize())
+                << (Size - exponentSize))
+                >> (Size - MaximumExponentSize));
+
+            return exponentSize == 0 ? (<#= underlyingStructName #>)0 : exponentMask;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public byte ExponentSizeWithoutSignCheck()
+        {
+            var lengthOfRunOfBits = PositHelper.LengthOfRunOfBits(PositBits, FirstRegimeBitPosition);
+
+            return Size - (lengthOfRunOfBits + 2) > MaximumExponentSize
+                ? MaximumExponentSize
+                : (byte)(Size - (lengthOfRunOfBits + 2));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public uint GetExponentValueWithoutSignCheck() =>
+            (<#= underlyingStructName #>)((<#= underlyingStructName #>)((PositBits >> (int)FractionSizeWithoutSignCheck())
+                << (Size - ExponentSize()))
+                >> (Size - MaximumExponentSize));
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public uint GetExponentValueWithoutSignCheck(uint fractionSize) =>
+            (<#= underlyingStructName #>)((<#= underlyingStructName #>)((PositBits >> (int)fractionSize)
+                << (Size - ExponentSize()))
+                >> (Size - MaximumExponentSize));
+<#
+}
+#>
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public uint FractionSize()
+        {
+            var bits = IsPositive() ? PositBits : GetTwosComplement(PositBits);
+            var fractionSize = Size - (PositHelper.LengthOfRunOfBits(bits, FirstRegimeBitPosition) + 2 + MaximumExponentSize);
+
+            return fractionSize > 0 ? (uint)fractionSize : 0;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public uint FractionSizeWithoutSignCheck()
+        {
+            var fractionSize = Size - (PositHelper.LengthOfRunOfBits(PositBits, FirstRegimeBitPosition) + 2 + MaximumExponentSize);
+
+            return fractionSize > 0 ? (uint)fractionSize : 0;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public uint FractionSizeWithoutSignCheck(byte lengthOfRunOfBits)
+        {
+            var fractionSize = Size - (lengthOfRunOfBits + 2 + MaximumExponentSize);
+
+            return fractionSize > 0 ? (uint)fractionSize : 0;
+        }
+
+        #endregion
+
+        #region Helper methods for operations and conversions
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public uint Fraction()
+        {
+            var fractionSize = FractionSize();
+            var bits = IsPositive() ? PositBits : GetTwosComplement(PositBits);
+
+            return (<#= underlyingStructName #>)((<#= underlyingStructName #>)(bits << (int)(Size - fractionSize))
+                >> (int)(Size - fractionSize));
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public <#= underlyingStructName #> FractionWithHiddenBit()
+        {
+            var fractionSize = FractionSize();
+            var bits = IsPositive() ? PositBits : GetTwosComplement(PositBits);
+            var result = (<#= underlyingStructName #>)((<#= underlyingStructName #>)(bits << (int)(Size - fractionSize))
+                >> (int)(Size - fractionSize));
+
+            return fractionSize == 0 ? (<#= underlyingStructName #>)1 : PositHelper.SetOne(result, (ushort)fractionSize);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public <#= underlyingStructName #> FractionWithHiddenBit(uint fractionSize)
+        {
+            var bits = IsPositive() ? PositBits : GetTwosComplement(PositBits);
+            var result = (<#= underlyingStructName #>)((<#= underlyingStructName #>)(bits << (int)(Size - fractionSize))
+                >> (int)(Size - fractionSize));
+
+            return PositHelper.SetOne(result, (ushort)fractionSize);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public <#= underlyingStructName #> FractionWithHiddenBitWithoutSignCheck()
+        {
+            var fractionSizeWithoutSignCheck = FractionSizeWithoutSignCheck();
+            var result = (<#= underlyingStructName #>)((<#= underlyingStructName #>)(PositBits << (int)(Size - fractionSizeWithoutSignCheck))
+                >> (int)(Size - fractionSizeWithoutSignCheck));
+
+            return PositHelper.SetOne(result, (ushort)fractionSizeWithoutSignCheck);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public <#= underlyingStructName #> FractionWithHiddenBitWithoutSignCheck(uint fractionSize)
+        {
+            var numberOfNonFractionBits = (int)(Size - fractionSize);
+            var result = (<#= underlyingStructName #>)((<#= underlyingStructName #>)(PositBits << numberOfNonFractionBits)
+                >> numberOfNonFractionBits);
+
+            return PositHelper.SetOne(result, (ushort)fractionSize);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+<#
+if (maximumExponentSize > 0)
+{
+#>
+        public static short CalculateScaleFactor(sbyte regimeKValue, uint exponentValue, byte maximumExponentSize) =>
+            (short)((regimeKValue * (1 << maximumExponentSize)) + exponentValue);
+<#
+}
+else
+{
+#>
+        public static short CalculateScaleFactor(sbyte regimeKValue, byte maximumExponentSize) =>
+            (short)(regimeKValue * (1 << maximumExponentSize));
+<#
+}
+#>
+
+<# if (maximumExponentSize == 2) { #>
+<#= GenerateQuireProduct(positStructName, positSize) #>
+<# } else { #>
+        public static Quire MultiplyIntoQuire(<#= positStructName #> left, <#= positStructName #> right)
+        {
+            if (left.IsZero() || right.IsZero()) return new Quire((ushort)QuireSize);
+            if (left.IsNaN() || right.IsNaN()) return new Quire(1, (ushort)QuireSize) << (QuireSize - 1);
+            var leftIsPositive = left.IsPositive();
+            var rightIsPositive = right.IsPositive();
+            var resultSignBit = leftIsPositive != rightIsPositive;
+
+            left = Abs(left);
+            right = Abs(right);
+            var leftFractionSize = left.FractionSizeWithoutSignCheck();
+            var rightFractionSize = right.FractionSizeWithoutSignCheck();
+
+            var longResultFractionBits = (<#= nextUnderlyingStructName #>)(left.FractionWithHiddenBitWithoutSignCheck() *
+                (ulong)right.FractionWithHiddenBitWithoutSignCheck());
+            var fractionSizeChange = PositHelper.GetMostSignificantOnePosition(longResultFractionBits) - (leftFractionSize + rightFractionSize + 1);
+            var scaleFactor =
+<#
+if (maximumExponentSize > 0)
+{
+#>
+                CalculateScaleFactor(left.GetRegimeKValue(), left.GetExponentValue(), MaximumExponentSize)
+                    + CalculateScaleFactor(right.GetRegimeKValue(), right.GetExponentValue(), MaximumExponentSize);
+<#
+}
+else
+{
+#>
+                CalculateScaleFactor(left.GetRegimeKValue(), MaximumExponentSize)
+                    + CalculateScaleFactor(right.GetRegimeKValue(), MaximumExponentSize);
+<#
+}
+#>
+            scaleFactor += (int)fractionSizeChange;
+
+            var quireArray = new ulong[QuireSize / 64];
+            quireArray[0] = longResultFractionBits;
+            var resultQuire = new Quire(quireArray);
+            resultQuire <<= QuireFractionSize - PositHelper.GetMostSignificantOnePosition(longResultFractionBits) + 1 + scaleFactor;
+
+            return resultSignBit ? (~resultQuire) + 1 : resultQuire;
+        }
+<# } #>
+
+        #endregion
+
+        #region Bit-level helper methods
+
+<#= GenerateBitLevelHelperMembers(positStructName, underlyingStructName, true, false) #>
+        #endregion
+
+        #region Algebraic functions
+
+<#
+if (maximumExponentSize == 2)
+{
+#>
+<#= GenerateSqrtMember(positStructName, underlyingStructName, positSize, false) #>
+
+<#= GenerateSqrtMember(positStructName, underlyingStructName, positSize, false, reciprocal: true) #>
+<#
+}
+else
+{
+#>
+        public static <#= positStructName #> Sqrt(<#= positStructName #> number)
+        {
+            if (number.IsNaN() || number.IsZero()) return number;
+            if (!number.IsPositive()) return new <#= positStructName #>(NaNBitMask, fromBitMask: true);
+
+            var inputScaleFactor = number.CalculateScaleFactor();
+            var inputFractionWithHiddenBit = (<#= nextUnderlyingStructName #>)number.FractionWithHiddenBitWithoutSignCheck();
+
+            <#= nextUnderlyingStructName #> resultFractionBits = 0;
+            <#= nextUnderlyingStructName #> startingEstimate = 0;
+            <#= nextUnderlyingStructName #> temporaryEstimate;
+            <#= nextUnderlyingStructName #> estimateMaskingBit = (<#= nextUnderlyingStructName #>)SignBitMask << (Size - 2);
+
+            // If the scaleFactor is odd, shift the number to make it even.
+            if ((inputScaleFactor & 1) != 0)
+            {
+                inputScaleFactor -= 1;
+                inputFractionWithHiddenBit += inputFractionWithHiddenBit;
+                estimateMaskingBit <<= 1;
+            }
+
+            inputScaleFactor >>= 1;
+            var shiftLeftBy = (2 * Size) - 2 - PositHelper.GetMostSignificantOnePosition(inputFractionWithHiddenBit);
+
+            if (shiftLeftBy >= 0)
+            {
+                inputFractionWithHiddenBit <<= shiftLeftBy;
+            }
+            else
+            {
+                inputFractionWithHiddenBit <<= 1;
+            }
+
+            while (estimateMaskingBit != 0)
+            {
+                temporaryEstimate = (<#= nextUnderlyingStructName #>)(startingEstimate + estimateMaskingBit);
+
+                if (temporaryEstimate <= inputFractionWithHiddenBit)
+                {
+                    startingEstimate = (<#= nextUnderlyingStructName #>)(temporaryEstimate + estimateMaskingBit);
+                    inputFractionWithHiddenBit -= temporaryEstimate;
+                    resultFractionBits += estimateMaskingBit;
+                }
+
+                inputFractionWithHiddenBit += inputFractionWithHiddenBit;
+                estimateMaskingBit >>= 1;
+            }
+
+<#
+if (maximumExponentSize > 0)
+{
+#>
+            var resultRegimeKValue = inputScaleFactor / (1 << MaximumExponentSize);
+            var resultExponentBits = inputScaleFactor % (1 << MaximumExponentSize);
+            if (resultExponentBits < 0)
+            {
+                resultRegimeKValue -= 1;
+                resultExponentBits += 1 << MaximumExponentSize;
+            }
+<#
+}
+else
+{
+#>
+            var resultRegimeKValue = inputScaleFactor;
+<#
+}
+#>
+
+            return new <#= positStructName #>(
+                AssemblePositBitsWithRounding(
+                    signBit: false,
+                    resultRegimeKValue,
+<#
+if (maximumExponentSize > 0)
+{
+#>
+                    (<#= underlyingStructName #>)resultExponentBits,
+<#
+}
+#>
+                    resultFractionBits),
+                fromBitMask: true);
+        }
+<#
+}
+#>
+
+        #endregion
+
+<# if (positSize == 8 && maximumExponentSize == 2) { #>
+        /// <summary>Returns 2 raised to the input, rounded once per Posit Standard (2022), sections 4.1 and 5.5.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Posit8E2 Exp2(Posit8E2 input)
+        {
+            // Each word holds eight certified outputs, lowest input first in the low byte. See PositExp2Reference.
+            // Use ranges: equality chains can decompile to a switch, losing the selected word in Hastlayer.
+            var block = input.PositBits >> 3;
+            ulong word;
+            if (block < 8)
+            {
+                if (block < 4) word = 0x4040404040404040UL;
+                else if (block < 5) word = 0x4141414140404040UL;
+                else if (block < 6) word = 0x4141414141414141UL;
+                else if (block < 7) word = 0x4343434242424242UL;
+                else word = 0x4747464545444443UL;
+            }
+            else if (block < 16)
+            {
+                if (block < 9) word = 0x4F4D4C4B4A4A4948UL;
+                else if (block < 10) word = 0x5D5B5A5855535250UL;
+                else if (block < 11) word = 0x6E6C6A6866646260UL;
+                else if (block < 12) word = 0x7B7A797876747270UL;
+                else if (block < 13) word = 0x7F7F7F7F7F7F7E7CUL;
+                else word = 0x7F7F7F7F7F7F7F7FUL;
+            }
+            else if (block < 24)
+            {
+                if (block < 17) word = 0x0101010101010180UL;
+                else if (block < 19) word = 0x0101010101010101UL;
+                else if (block < 20) word = 0x0201010101010101UL;
+                else if (block < 21) word = 0x0E0C0A0807060504UL;
+                else if (block < 22) word = 0x1E1C1A1816141210UL;
+                else if (block < 23) word = 0x2D2B2A2825232220UL;
+                else word = 0x3735343332323130UL;
+            }
+            else
+            {
+                if (block < 25) word = 0x3B3A3A3A39393838UL;
+                else if (block < 26) word = 0x3D3D3D3C3C3C3C3BUL;
+                else if (block < 27) word = 0x3F3E3E3E3E3E3E3DUL;
+                else if (block < 28) word = 0x3F3F3F3F3F3F3F3FUL;
+                else if (block < 29) word = 0x40404040403F3F3FUL;
+                else word = 0x4040404040404040UL;
+            }
+
+            return new Posit8E2((byte)(word >> ((input.PositBits & 7) << 3)), fromBitMask: true);
+        }
+
+<# } else if (maximumExponentSize == 2) { #>
+<#= GenerateExp2Member(positStructName, underlyingStructName, positSize) #>
+
+<# } #>
+<# if (maximumExponentSize == 2) { #>
+<#= GenerateExp2Minus1Member(positStructName, underlyingStructName, positSize) #>
+
+<#= GenerateExpMember(positStructName, underlyingStructName, positSize) #>
+
+<#= GenerateExp10Member(positStructName, underlyingStructName, positSize) #>
+
+<#= GenerateLog2Member(positStructName, underlyingStructName, positSize) #>
+
+<# } #>
+        #region Fused operations
+
+<# if (maximumExponentSize == 2) { #>
+<#= GenerateFmmMember(positStructName, underlyingStructName, positSize) #>
+
+<# WriteFusedMembers(positStructName); } else { #>
+        public static <#= positStructName #> FusedSum(<#= positStructName #>[] posits)
+        {
+            var resultQuire = new Quire((ushort)QuireSize);
+
+            for (var i = 0; i < posits.Length; i++)
+            {
+                if (posits[i].IsNaN())
+                {
+                    return posits[i];
+                }
+
+                resultQuire += (Quire)posits[i];
+            }
+
+            return new <#= positStructName #>(resultQuire);
+        }
+
+        public static Quire FusedSum(<#= positStructName #>[] posits, Quire startingValue)
+        {
+            var quireNaNMask = new Quire(1, (ushort)QuireSize) << (QuireSize - 1);
+
+            if (startingValue == quireNaNMask)
+            {
+                return quireNaNMask;
+            }
+
+            for (var i = 0; i < posits.Length; i++)
+            {
+                if (posits[i].IsNaN())
+                {
+                    return quireNaNMask;
+                }
+
+                startingValue += (Quire)posits[i];
+            }
+
+            return startingValue;
+        }
+
+        public static <#= positStructName #> FusedDotProduct(<#= positStructName #>[] positArray1, <#= positStructName #>[] positArray2)
+        {
+            if (positArray1.Length != positArray2.Length)
+            {
+                return new <#= positStructName #>(NaNBitMask, fromBitMask: true);
+            }
+
+            var resultQuire = new Quire((ushort)QuireSize);
+
+            for (var i = 0; i < positArray1.Length; i++)
+            {
+                if (positArray1[i].IsNaN())
+                {
+                    return positArray1[i];
+                }
+
+                if (positArray2[i].IsNaN())
+                {
+                    return positArray2[i];
+                }
+
+                resultQuire += MultiplyIntoQuire(positArray1[i], positArray2[i]);
+            }
+
+            return new <#= positStructName #>(resultQuire);
+        }
+
+        public static <#= positStructName #> FusedMultiplyAdd(<#= positStructName #> a, <#= positStructName #> b, <#= positStructName #> c)
+        {
+            var positArray1 = new <#= positStructName #>[2];
+            var positArray2 = new <#= positStructName #>[2];
+
+            positArray1[0] = a;
+            positArray1[1] = new <#= positStructName #>(1);
+            positArray2[0] = b;
+            positArray2[1] = c;
+
+            return FusedDotProduct(positArray1, positArray2);
+        }
+
+        public static <#= positStructName #> FusedAddMultiply(<#= positStructName #> a, <#= positStructName #> b, <#= positStructName #> c)
+        {
+            var positArray1 = new <#= positStructName #>[2];
+            var positArray2 = new <#= positStructName #>[2];
+
+            positArray1[0] = a;
+            positArray1[1] = b;
+            positArray2[0] = c;
+            positArray2[1] = c;
+
+            return FusedDotProduct(positArray1, positArray2);
+        }
+
+        public static <#= positStructName #> FusedMultiplyMultiplySubtract(<#= positStructName #> a, <#= positStructName #> b, <#= positStructName #> c, <#= positStructName #> d)
+        {
+            var positArray1 = new <#= positStructName #>[2];
+            var positArray2 = new <#= positStructName #>[2];
+
+            positArray1[0] = a;
+            positArray1[1] = -c;
+            positArray2[0] = b;
+            positArray2[1] = d;
+
+            return FusedDotProduct(positArray1, positArray2);
+        }
+<# } #>
+        #endregion
+
+        #region Arithmetic Operators
+
+<# if (maximumExponentSize == 2) { #>
+        public static <#= positStructName #> operator +(<#= positStructName #> left, <#= positStructName #> right) =>
+            new <#= positStructName #>(AddBits(left.PositBits, right.PositBits), fromBitMask: true);
+
+<#= GenerateAdditionMember(underlyingStructName, positSize, false) #>
+<# } else { #>
+        public static <#= positStructName #> operator +(<#= positStructName #> left, <#= positStructName #> right)
+        {
+            // Handling special cases first.
+            if (left.IsNaN()) return left;
+            if (right.IsNaN()) return right;
+            if (left.IsZero()) return right;
+            if (right.IsZero()) return left;
+
+            var leftSignBit = left.PositBits >> (Size - 1);
+            var leftMaskOfSignBits = 0 - leftSignBit;
+            var leftAbsoluteValue = new <#= positStructName #>(
+                (<#= underlyingStructName #>)((left.PositBits ^ leftMaskOfSignBits) + leftSignBit),
+                fromBitMask: true);
+
+            var rightSignBit = right.PositBits >> (Size - 1);
+            var rightMaskOfSignBits = 0 - rightSignBit;
+            var rightAbsoluteValue = new <#= positStructName #>(
+                (<#= underlyingStructName #>)((right.PositBits ^ rightMaskOfSignBits) + rightSignBit),
+                fromBitMask: true);
+
+            var leftLengthOfRunOfBits = PositHelper.LengthOfRunOfBits(leftAbsoluteValue.PositBits, FirstRegimeBitPosition);
+            var rightLengthOfRunOfBits = PositHelper.LengthOfRunOfBits(rightAbsoluteValue.PositBits, FirstRegimeBitPosition);
+
+            var leftFractionSize = leftAbsoluteValue.FractionSizeWithoutSignCheck(leftLengthOfRunOfBits);
+            var rightFractionSize = rightAbsoluteValue.FractionSizeWithoutSignCheck(rightLengthOfRunOfBits);
+
+            var signBitsMatch = leftSignBit == rightSignBit;
+            sbyte leftRegimeKValue = leftAbsoluteValue.GetRegimeKValueWithoutSignCheck(leftLengthOfRunOfBits);
+            sbyte rightRegimeKValue = rightAbsoluteValue.GetRegimeKValueWithoutSignCheck(rightLengthOfRunOfBits);
+<#
+if (maximumExponentSize !=0)
+{
+#>
+            uint rightExponentValue = rightAbsoluteValue.GetExponentValueWithoutSignCheck(rightFractionSize);
+            uint leftExponentValue = leftAbsoluteValue.GetExponentValueWithoutSignCheck(leftFractionSize);
+<#
+}
+#>
+
+            var resultSignBit = leftAbsoluteValue > rightAbsoluteValue ? leftSignBit == 1 : rightSignBit == 1;
+            <#= nextUnderlyingStructName #> resultFractionBits = 0;
+
+<#
+if (maximumExponentSize > 0)
+{
+#>
+            var leftScaleFactor = CalculateScaleFactor(leftRegimeKValue, leftExponentValue, MaximumExponentSize);
+            var rightScaleFactor = CalculateScaleFactor(rightRegimeKValue, rightExponentValue, MaximumExponentSize);
+<#
+}
+else
+{
+#>
+            var leftScaleFactor = CalculateScaleFactor(leftRegimeKValue, MaximumExponentSize);
+            var rightScaleFactor = CalculateScaleFactor(rightRegimeKValue, MaximumExponentSize);
+<#
+}
+#>
+            var scaleFactorDifference = leftScaleFactor - rightScaleFactor;
+            var scaleFactor = scaleFactorDifference >= 0 ? leftScaleFactor : rightScaleFactor;
+
+            var leftFraction = leftAbsoluteValue.FractionWithHiddenBitWithoutSignCheck(leftFractionSize);
+            var rightFraction = rightAbsoluteValue.FractionWithHiddenBitWithoutSignCheck(rightFractionSize);
+
+            if (scaleFactorDifference == 0)
+            {
+                if (signBitsMatch)
+                {
+                    resultFractionBits += (<#= nextUnderlyingStructName #>)(<#= castToNextUnderlyingStructnameIfAtLeastLong #>leftFraction + rightFraction);
+                }
+                else
+                {
+                    resultFractionBits += leftFraction >= rightFraction
+                        ? (<#= nextUnderlyingStructName #>)(<#= castToNextUnderlyingStructnameIfAtLeastLong #>leftFraction - rightFraction)
+                        : (<#= nextUnderlyingStructName #>)(<#= castToNextUnderlyingStructnameIfAtLeastLong #>rightFraction - leftFraction);
+                }
+
+                scaleFactor += (short)(PositHelper.GetMostSignificantOnePosition(resultFractionBits) - leftFractionSize - 1);
+            }
+            else if (scaleFactorDifference > 0)
+            {
+                // The scale factor of the left Posit is bigger.
+                var fractionSizeDifference = (int)(leftFractionSize - rightFractionSize);
+                resultFractionBits += <#= castToNextUnderlyingStructnameIfAtLeastLong #>leftFraction;
+                var biggerPositMovedToLeft = (int)((2 * FirstRegimeBitPosition) - leftFractionSize - 1);
+                resultFractionBits <<= biggerPositMovedToLeft;
+                var smallerPositMovedToLeft = biggerPositMovedToLeft - scaleFactorDifference + fractionSizeDifference;
+
+                if (signBitsMatch)
+                {
+                    resultFractionBits += smallerPositMovedToLeft >= 0
+                        ? (<#= nextUnderlyingStructName #>)(<#= castToNextUnderlyingStructnameIfAtLeastLong #>rightFraction << smallerPositMovedToLeft)
+                        : (<#= nextUnderlyingStructName #>)(<#= castToNextUnderlyingStructnameIfAtLeastLong #>rightFraction >> -smallerPositMovedToLeft);
+                }
+                else
+                {
+                    resultFractionBits -= smallerPositMovedToLeft >= 0
+                        ? (<#= nextUnderlyingStructName #>)(<#= castToNextUnderlyingStructnameIfAtLeastLong #>rightFraction << smallerPositMovedToLeft)
+                        : (<#= nextUnderlyingStructName #>)(<#= castToNextUnderlyingStructnameIfAtLeastLong #>rightFraction >> -smallerPositMovedToLeft);
+                }
+
+                scaleFactor += (short)(PositHelper.GetMostSignificantOnePosition(resultFractionBits) - (2 * FirstRegimeBitPosition));
+            }
+            else
+            {
+                // The scale factor of the right Posit is bigger.
+                var fractionSizeDifference = (int)(rightFractionSize - leftFractionSize);
+                resultFractionBits += <#= castToNextUnderlyingStructnameIfAtLeastLong #>rightFraction;
+                var biggerPositMovedToLeft = (int)((2 * FirstRegimeBitPosition) - rightFractionSize - 1);
+                resultFractionBits <<= biggerPositMovedToLeft;
+
+                if (signBitsMatch)
+                {
+                    resultFractionBits += biggerPositMovedToLeft + scaleFactorDifference + fractionSizeDifference >= 0
+                        ? (<#= nextUnderlyingStructName #>)(<#= castToNextUnderlyingStructnameIfAtLeastLong #>leftFraction << (biggerPositMovedToLeft + scaleFactorDifference + fractionSizeDifference))
+                        : (<#= nextUnderlyingStructName #>)(<#= castToNextUnderlyingStructnameIfAtLeastLong #>leftFraction >> -(biggerPositMovedToLeft + scaleFactorDifference + fractionSizeDifference));
+
+                }
+                else
+                {
+                    resultFractionBits -= biggerPositMovedToLeft + scaleFactorDifference + fractionSizeDifference >= 0
+                        ? (<#= nextUnderlyingStructName #>)(<#= castToNextUnderlyingStructnameIfAtLeastLong #>leftFraction << (biggerPositMovedToLeft + scaleFactorDifference + fractionSizeDifference))
+                        : (<#= nextUnderlyingStructName #>)(<#= castToNextUnderlyingStructnameIfAtLeastLong #>leftFraction >> -(biggerPositMovedToLeft + scaleFactorDifference + fractionSizeDifference));
+                }
+
+                scaleFactor += (short)(PositHelper.GetMostSignificantOnePosition(resultFractionBits) - (2 * FirstRegimeBitPosition));
+            }
+
+            if (resultFractionBits == 0)
+            {
+                return new <#= positStructName #>(0, fromBitMask: true);
+            }
+
+            var resultRegimeKValue = scaleFactor / (1 << MaximumExponentSize);
+            var resultExponentBits = scaleFactor % (1 << MaximumExponentSize);
+            if (resultExponentBits < 0)
+            {
+                resultRegimeKValue -= 1;
+                resultExponentBits += 1 << MaximumExponentSize;
+            }
+
+            return new <#= positStructName #>(
+                AssemblePositBitsWithRounding(
+                    resultSignBit,
+                    resultRegimeKValue,
+<#
+if (maximumExponentSize > 0)
+{
+#>
+                    (<#= underlyingStructName #>)resultExponentBits,
+<#
+}
+#>
+                    (<#= nextUnderlyingStructName #>)resultFractionBits),
+                fromBitMask: true);
+        }
+<# } #>
+
+        public static <#= positStructName #> operator +(<#= positStructName #> left, int right) => left + new <#= positStructName #>(right);
+
+        public static <#= positStructName #> operator -(<#= positStructName #> left, <#= positStructName #> right) => left + -right;
+
+        public static <#= positStructName #> operator -(<#= positStructName #> left, int right) => left - new <#= positStructName #>(right);
+
+        public static <#= positStructName #> operator -(<#= positStructName #> x) =>
+            x.IsNaN() || x.IsZero()
+                ? new <#= positStructName #>(x.PositBits, fromBitMask: true)
+                : new <#= positStructName #>(GetTwosComplement(x.PositBits), fromBitMask: true);
+
+        public static bool operator ==(<#= positStructName #> left, <#= positStructName #> right) => left.PositBits == right.PositBits;
+
+        public static bool operator >(<#= positStructName #> left, <#= positStructName #> right) => left.CompareTo(right) > 0;
+
+        public static bool operator <(<#= positStructName #> left, <#= positStructName #> right) => left.CompareTo(right) < 0;
+
+        public static bool operator !=(<#= positStructName #> left, <#= positStructName #> right) => !(left == right);
+
+        public static bool operator <=(<#= positStructName #> left, <#= positStructName #> right) => left.CompareTo(right) <= 0;
+
+        public static bool operator >=(<#= positStructName #> left, <#= positStructName #> right) => left.CompareTo(right) >= 0;
+
+        public static <#= positStructName #> operator *(<#= positStructName #> left, int right) => left * new <#= positStructName #>(right);
+
+<# if (maximumExponentSize == 2) { #>
+        public static <#= positStructName #> operator *(<#= positStructName #> left, <#= positStructName #> right) =>
+            new <#= positStructName #>(MultiplyBits(left.PositBits, right.PositBits), fromBitMask: true);
+
+<#= GenerateMultiplicationMember(underlyingStructName, positSize, false) #>
+<# } else { #>
+        public static <#= positStructName #> operator *(<#= positStructName #> left, <#= positStructName #> right)
+        {
+            if (left.IsZero() || right.IsZero()) return new <#= positStructName #>(0);
+            var leftIsPositive = left.IsPositive();
+            var rightIsPositive = right.IsPositive();
+            var resultSignBit = leftIsPositive != rightIsPositive;
+
+            left = Abs(left);
+            right = Abs(right);
+            var leftFractionSize = left.FractionSizeWithoutSignCheck();
+            var rightFractionSize = right.FractionSizeWithoutSignCheck();
+
+            <#= nextUnderlyingStructName #> longResultFractionBits =
+                (<#= nextUnderlyingStructName #>)(<#= castToNextUnderlyingStructnameIfAtLeastLong #>left.FractionWithHiddenBitWithoutSignCheck() * right.FractionWithHiddenBitWithoutSignCheck());
+            var fractionSizeChange = PositHelper.GetMostSignificantOnePosition(longResultFractionBits) - (leftFractionSize + rightFractionSize + 1);
+
+<#
+if (maximumExponentSize > 0)
+{
+#>
+            var scaleFactor = CalculateScaleFactor(left.GetRegimeKValue(), left.GetExponentValue(), MaximumExponentSize)
+                + CalculateScaleFactor(right.GetRegimeKValue(), right.GetExponentValue(), MaximumExponentSize);
+<#
+}
+else
+{
+#>
+            var scaleFactor = CalculateScaleFactor(left.GetRegimeKValue(), MaximumExponentSize)
+                + CalculateScaleFactor(right.GetRegimeKValue(), MaximumExponentSize);
+<#
+}
+#>
+            scaleFactor += (int)fractionSizeChange;
+
+            var resultRegimeKValue = scaleFactor / (1 << MaximumExponentSize);
+            var resultExponentBits = scaleFactor % (1 << MaximumExponentSize);
+            if (resultExponentBits < 0)
+            {
+                resultRegimeKValue -= 1;
+                resultExponentBits += 1 << MaximumExponentSize;
+            }
+
+            return new <#= positStructName #>(
+                AssemblePositBitsWithRounding(
+                    resultSignBit,
+                    resultRegimeKValue,
+<#
+if (maximumExponentSize > 0)
+{
+#>
+                    (<#= underlyingStructName #>)resultExponentBits,
+<#
+}
+#>
+                    longResultFractionBits),
+                fromBitMask: true);
+        }
+<# } #>
+
+        public static <#= positStructName #> operator /(<#= positStructName #> left, int right) => left / new <#= positStructName #>(right);
+
+<# if (maximumExponentSize == 2) { #>
+        public static <#= positStructName #> operator /(<#= positStructName #> left, <#= positStructName #> right) =>
+            new <#= positStructName #>(DivideBits(left.PositBits, right.PositBits), fromBitMask: true);
+
+<#= GenerateDivisionMember(underlyingStructName, positSize, false) #>
+<# } else { #>
+        public static <#= positStructName #> operator /(<#= positStructName #> left, <#= positStructName #> right)
+        {
+            if (right.IsZero()) return new <#= positStructName #>(NaNBitMask, fromBitMask: true);
+            if (left.IsZero()) return new <#= positStructName #>(0);
+
+            var leftIsPositive = left.IsPositive();
+            var rightIsPositive = right.IsPositive();
+            var resultSignBit = leftIsPositive != rightIsPositive;
+
+            left = Abs(left);
+            right = Abs(right);
+            var leftFractionSize = left.FractionSizeWithoutSignCheck();
+            var rightFractionSize = right.FractionSizeWithoutSignCheck();
+
+            var alignedLeftFraction = (<#= nextUnderlyingStructName #>)(<#= castToNextUnderlyingStructnameIfAtLeastLong #>left.FractionWithHiddenBitWithoutSignCheck()
+                << (int)((2 * Size) - 1 - leftFractionSize));
+            var alignedRightFraction = (<#= underlyingStructName #>)(right.FractionWithHiddenBitWithoutSignCheck()
+                << (int)(Size - 1 - rightFractionSize));
+
+            var longResultFractionBits = (<#= nextUnderlyingStructName #>)(alignedLeftFraction / alignedRightFraction);
+            var remainder = alignedLeftFraction % alignedRightFraction;
+
+            var resultMostSignificantBitPosition = PositHelper.GetMostSignificantOnePosition(longResultFractionBits);
+
+            var fractionSizeChange = resultMostSignificantBitPosition - (Size + 1);
+
+<#
+if (maximumExponentSize > 0)
+{
+#>
+            var scaleFactor = CalculateScaleFactor(left.GetRegimeKValue(), left.GetExponentValue(), MaximumExponentSize)
+                - CalculateScaleFactor(right.GetRegimeKValue(), right.GetExponentValue(), MaximumExponentSize);
+<#
+}
+else
+{
+#>
+            var scaleFactor = CalculateScaleFactor(left.GetRegimeKValue(), MaximumExponentSize)
+                - CalculateScaleFactor(right.GetRegimeKValue(), MaximumExponentSize);
+<#
+}
+#>
+            scaleFactor += fractionSizeChange;
+
+            var resultRegimeKValue = scaleFactor / (1 << MaximumExponentSize);
+
+            if (remainder != 0)
+            {
+                longResultFractionBits <<= (2 * Size) - resultMostSignificantBitPosition;
+                longResultFractionBits += 1;
+            }
+
+            var resultExponentBits = scaleFactor % (1 << MaximumExponentSize);
+            if (resultExponentBits < 0)
+            {
+                resultRegimeKValue -= 1;
+                resultExponentBits += 1 << MaximumExponentSize;
+            }
+
+            return new <#= positStructName #>(
+                AssemblePositBitsWithRounding(
+                    resultSignBit,
+                    resultRegimeKValue,
+<#
+if (maximumExponentSize > 0)
+{
+#>
+                    (<#= underlyingStructName #>)resultExponentBits,
+<#
+}
+#>
+                    longResultFractionBits),
+                fromBitMask: true);
+        }
+<# } #>
+
+        #endregion
+
+        #region Conversion Operators
+
+<# if (maximumExponentSize == 2) { #>
+<#= GenerateToQuire(positStructName, positSize) #>
+<# } else { #>
+        public static explicit operator int(<#= positStructName #> x)
+        {
+            uint result;
+            if (x.PositBits == 0) return 0;
+
+            var scaleFactor = x.GetRegimeKValue() * (1 << MaximumExponentSize);
+<#
+if (maximumExponentSize > 0)
+{
+#>
+            scaleFactor += (int)x.GetExponentValue();
+<#
+}
+#>
+
+            // The posit fits into the range.
+            if (scaleFactor + 1 <= 31)
+            {
+                var mostSignificantOnePosition = PositHelper.GetMostSignificantOnePosition(x.FractionWithHiddenBit());
+
+                result = scaleFactor - mostSignificantOnePosition + 1 >= 0
+                    ? (uint)(x.FractionWithHiddenBit() << (scaleFactor - mostSignificantOnePosition + 1))
+                    : (uint)(x.FractionWithHiddenBit() >> -(scaleFactor - mostSignificantOnePosition + 1));
+            }
+            else
+            {
+                return x.IsPositive() ? int.MaxValue : int.MinValue;
+            }
+
+            return x.IsPositive() ? (int)result : (int)-result;
+        }
+
+        public static explicit operator float(<#= positStructName #> x)
+        {
+            if (x.IsNaN()) return float.NaN;
+            if (x.IsZero()) return 0F;
+
+            var floatBits = x.IsPositive() ? 0 : Float32SignBitMask;
+            float floatRepresentation;
+            var scaleFactor = x.GetRegimeKValue() * (1 << MaximumExponentSize);
+<#
+if (maximumExponentSize > 0)
+{
+#>
+            scaleFactor += (int)x.GetExponentValue();
+<#
+}
+#>
+
+            if (scaleFactor > 127) return x.IsPositive() ? float.MaxValue : float.MinValue;
+            if (scaleFactor < -127) return x.IsPositive() ? float.Epsilon : -float.Epsilon;
+
+            var fraction = x.Fraction();
+
+            if (scaleFactor == -127)
+            {
+                fraction >>= 1;
+                fraction += Float32HiddenBitMask >> 1;
+            }
+
+            floatBits += (uint)((scaleFactor + 127) << 23);
+
+            if (x.FractionSize() <= 23)
+            {
+                fraction <<= (int)(23 - x.FractionSize());
+            }
+            else
+            {
+                fraction >>= (int)-(23 - x.FractionSize());
+            }
+
+            floatBits += (fraction << (32 - PositHelper.GetMostSignificantOnePosition(fraction) - 1))
+                >> (32 - PositHelper.GetMostSignificantOnePosition(fraction) - 1);
+
+            unsafe
+            {
+                float* floatPointer = (float*)&floatBits;
+                floatRepresentation = *floatPointer;
+            }
+
+            return floatRepresentation;
+        }
+
+        public static explicit operator double(<#= positStructName #> x)
+        {
+            if (x.IsNaN()) return double.NaN;
+            if (x.IsZero()) return 0D;
+
+            ulong doubleBits = x.IsPositive() ? EmptyBitMask : ((ulong)SignBitMask) << (64 - Size);
+            double doubleRepresentation;
+            long scaleFactor = x.GetRegimeKValue() * (1 << MaximumExponentSize);
+<#
+if (maximumExponentSize > 0)
+{
+#>
+            scaleFactor += (int)x.GetExponentValue();
+<#
+}
+#>
+
+            var fraction = x.Fraction();
+            var longFraction = (ulong)fraction;
+
+            doubleBits += (ulong)((scaleFactor + 1023) << 52);
+
+            longFraction <<= (int)(52 - x.FractionSize());
+            doubleBits += (longFraction << (64 - PositHelper.GetMostSignificantOnePosition(longFraction) - 1))
+                >> (64 - PositHelper.GetMostSignificantOnePosition(longFraction) - 1);
+
+            unsafe
+            {
+                double* doublePointer = (double*)&doubleBits;
+                doubleRepresentation = *doublePointer;
+            }
+
+            return doubleRepresentation;
+        }
+
+        public static explicit operator Quire(<#= positStructName #> x)
+        {
+            if (x.IsNaN()) return new Quire(1, QuireSize) << (QuireSize - 1);
+            if (x.IsZero()) return new Quire(0, QuireSize);
+
+            var quireArray = new ulong[QuireSize / 64];
+            quireArray[0] = x.FractionWithHiddenBit();
+
+            var resultQuire = new Quire(quireArray);
+            resultQuire <<= (int)(QuireFractionSize - x.FractionSize() + x.CalculateScaleFactor());
+
+            return x.IsPositive() ? resultQuire : (~resultQuire) + 1;
+        }
+<# } #>
+
+        #endregion
+
+        #region Conversions to other Posit environments
+
+<#
+for (var n = 0; n < 3; n++)
+{ 
+    for(var MaxEs = 0; MaxEs <= 4; MaxEs++)
+    {
+        var destinationpositStructName = string.Format(CultureInfo.InvariantCulture, "Posit{0}E{1}", positSizes[n], MaxEs);
+        if (destinationpositStructName == positStructName) continue;
+#>
+        public static explicit operator <#= destinationpositStructName #>(<#= positStructName #> x)
+        {
+            if (x.IsNaN()) return new <#= destinationpositStructName #>(<#= destinationpositStructName #>.NaNBitMask, fromBitMask: true);
+            if (x.IsZero()) return new <#= destinationpositStructName #>(0, fromBitMask: true);
+
+<# if (maximumExponentSize == 2 && MaxEs == 2) { #>
+            return new <#= destinationpositStructName #>(
+                (<#= underlyingStructNames[n] #>)Posit32.ConvertE2PrecisionBits((uint)x.PositBits, Size, <#= positSizes[n] #>),
+                fromBitMask: true);
+<# } else { #>
+            return new <#= destinationpositStructName #>(!x.IsPositive(), x.CalculateScaleFactor(), x.FractionWithHiddenBit());
+<# } #>
+        }
+
+<#
+    }
+}
+#>
+        #endregion
+
+        #region Support methods
+
+        public int CompareTo(object obj) => obj switch
+        {
+            null => 1,
+            <#= positStructName #> posit => CompareTo(posit),
+            _ => throw new ArgumentException("Argument must be an other posit."),
+        };
+
+<#= GenerateComparisonMember(positStructName, i == 0 ? "sbyte" : i == 1 ? "short" : "int", false) #>
+
+<# if (maximumExponentSize == 2) { #>
+<#= GenerateFormattingMembers(positSize, false) #>
+<# } else { #>
+        // The value of every 32-bit posit can be exactly represented by a double, so using the double's ToString() and
+        // Parse() methods will make code generation more consistent.
+        public override string ToString() => ToString(CultureInfo.InvariantCulture);
+
+        public string ToString(string format, IFormatProvider formatProvider) =>
+            ((double)this).ToString(format, formatProvider);
+
+        public string ToString(IFormatProvider provider) => ((double)this).ToString(provider);
+<# } #>
+
+        public override int GetHashCode() => (int)PositBits;
+
+        public <#= positStructName #> Parse(string number) => Parse(number, CultureInfo.InvariantCulture);
+
+<# if (maximumExponentSize == 2) { #>
+<#= GenerateDecimalMembers(positStructName, underlyingStructName, positSize, false) #>
+<# } else { #>
+        public <#= positStructName #> Parse(string number, IFormatProvider provider) => new(double.Parse(number, provider));
+
+        public bool TryParse(string number, out <#= positStructName #> positResult)
+        {
+            var returnValue = double.TryParse(number, out double result);
+            positResult = new <#= positStructName #>(result);
+            return returnValue;
+        }
+<# } #>
+
+        public bool Equals(<#= positStructName #> other) => this == other;
+
+        public override bool Equals(object obj) => obj is <#= positStructName #> posit && Equals(posit);
+
+        public TypeCode GetTypeCode() => TypeCode.Object;
+
+        public bool ToBoolean(IFormatProvider provider) => !IsZero();
+
+        public char ToChar(IFormatProvider provider) => throw new InvalidCastException();
+
+<# if (maximumExponentSize == 2) { #>
+        public sbyte ToSByte(IFormatProvider provider) => (sbyte)this;
+
+        public byte ToByte(IFormatProvider provider) => (byte)this;
+
+        public short ToInt16(IFormatProvider provider) => (short)this;
+
+        public ushort ToUInt16(IFormatProvider provider) => (ushort)this;
+<# } else { #>
+        public sbyte ToSByte(IFormatProvider provider) => (sbyte)(int)this;
+
+        public byte ToByte(IFormatProvider provider) => (byte)(uint)this;
+
+        public short ToInt16(IFormatProvider provider) => (short)(int)this;
+
+        public ushort ToUInt16(IFormatProvider provider) => (ushort)(uint)this;
+<# } #>
+
+        public int ToInt32(IFormatProvider provider) => (int)this;
+
+        public uint ToUInt32(IFormatProvider provider) => (uint)this;
+
+        public long ToInt64(IFormatProvider provider) => (long)this;
+
+        public ulong ToUInt64(IFormatProvider provider) => (ulong)this;
+
+        public float ToSingle(IFormatProvider provider) => (float)this;
+
+        public double ToDouble(IFormatProvider provider) => (double)this;
+
+        public decimal ToDecimal(IFormatProvider provider) => throw new InvalidCastException();
+
+        public DateTime ToDateTime(IFormatProvider provider) => throw new InvalidCastException();
+
+        public object ToType(Type conversionType, IFormatProvider provider) => throw new InvalidCastException();
+
+        #endregion
+<#= GenerateUnaryMembers(positStructName, underlyingStructName) #>
+    }
+}
+<# 
+    }
+}
+
+templateFileManager.StartNewFile("Posit32.Generated.cs");
+#>
+using System;
+using System.Globalization;
+using System.Runtime.CompilerServices;
+
+namespace Lombiq.Arithmetics
+{
+    public readonly partial struct Posit32
+    {
+<#= GenerateBitLevelHelperMembers("Posit32", "uint", false, true) #>
+<#= GenerateComparisonMember("Posit32", "int", true) #>
+
+<#= GenerateNaRMembers("uint") #>
+<#= GeneratePrecisionConversionMembers() #>
+<#= GenerateUnaryMembers("Posit32", "uint") #>
+<#= GenerateAdditionMember("uint", 32, true) #>
+
+<#= GenerateMultiplicationMember("uint", 32, true) #>
+
+<#= GenerateDivisionMember("uint", 32, true) #>
+
+<#= GenerateSqrtMember("Posit32", "uint", 32, true) #>
+
+<#= GenerateSqrtMember("Posit32", "uint", 32, false, reciprocal: true) #>
+
+<#= GenerateIntegerMembers("Posit32", "uint", 32) #>
+<#= GenerateIeeeMembers("Posit32", "uint", 32) #>
+<#= GenerateDecimalMembers("Posit32", "uint", 32, true) #>
+
+<#= GenerateFormattingMembers(32, true) #>
+
+<#= GenerateExp2Member("Posit32", "uint", 32) #>
+
+<#= GenerateExp2Minus1Member("Posit32", "uint", 32) #>
+
+<#= GenerateExpMember("Posit32", "uint", 32) #>
+
+<#= GenerateExp10Member("Posit32", "uint", 32) #>
+
+<#= GenerateLog2Member("Posit32", "uint", 32) #>
+
+<#= GenerateFmmMember("Posit32", "uint", 32) #>
+
+<#= GenerateQuireConstructor("Posit32", "uint", 32) #>
+
+<#= GenerateToQuire("Posit32", 32) #>
+
+<#= GenerateQuireProduct("Posit32", 32) #>
+
+<# WriteFusedMembers("Posit32"); #>
+    }
+}
+<#
+templateFileManager.Process();
+#><#+
+string GenerateQuireProduct(string type, int size)
+{
+    var word = new E2Word(size, 64);
+    var code = new StringBuilder();
+    var partial = type == "Posit32" ? " partial" : "";
+    code.AppendLine("        /// <summary>Returns the exact product in quire units, including minPos squared.</summary>");
+    code.AppendLine("        public static" + partial + " Quire MultiplyIntoQuire(" + type + " left, " + type + " right)");
+    code.AppendLine(@"        {
+            const ulong topBit = 1UL << 63;
+            var result = new Quire((ushort)QuireSize);
+            var leftBits = left.PositBits;
+            var rightBits = right.PositBits;
+            if (leftBits == NaRBitMask || rightBits == NaRBitMask)
+            {
+                result.Segments[(QuireSize / 64) - 1] = topBit;
+                return result;
+            }
+
+            if (leftBits == 0 || rightBits == 0) return result;
+
+            var leftNegative = (leftBits & SignBitMask) != 0;
+            var rightNegative = (rightBits & SignBitMask) != 0;
+            ulong a = leftNegative ? GetTwosComplement(leftBits) : leftBits;
+            ulong b = rightNegative ? GetTwosComplement(rightBits) : rightBits;");
+    AppendE2OperandDecoding(code, word, "a");
+    AppendE2OperandDecoding(code, word, "b");
+    code.Append(@"            // Each hidden bit is at Size - 2, so the product fits in 62 bits. Every posit is
+            // a multiple of minPos: a right shift (at most 60) discards only padding zeros.
+            var product = aSignificand * bSignificand;
+            var shift = QuireFractionSize + aScale + bScale - (2 * (Size - 2));
+            if (shift < 0)
+            {
+                product >>= -shift;
+                shift = 0;
+            }
+
+            var index = shift >> 6;
+            var offset = shift & 63;
+            result.Segments[index] = product << offset;
+            if (offset + (2 * (Size - 1)) > 64)
+            {
+                result.Segments[index + 1] = product >> (64 - offset);
+            }
+
+            return leftNegative != rightNegative ? -result : result;
+        }");
+    return code.ToString();
+}
+
+void WriteFusedMembers(string type)
+{
+    var modifier = type == "Posit32" ? "partial " : "";
+#>
+        /// <summary>Returns accumulator + left * right exactly, or NaR on overflow or any NaR input.</summary>
+        public static Quire QuireMultiplyAdd(Quire accumulator, <#= type #> left, <#= type #> right) =>
+            accumulator + MultiplyIntoQuire(left, right);
+
+        /// <summary>Returns accumulator - left * right exactly, or NaR on overflow or any NaR input.</summary>
+        public static Quire QuireMultiplySubtract(Quire accumulator, <#= type #> left, <#= type #> right) =>
+            accumulator - MultiplyIntoQuire(left, right);
+
+        public static <#= modifier #><#= type #> FusedSum(<#= type #>[] posits) =>
+            new <#= type #>(FusedSum(posits, new Quire((ushort)QuireSize)));
+
+        public static <#= modifier #>Quire FusedSum(<#= type #>[] posits, Quire startingValue)
+        {
+            // Even an empty chunk must validate the width and return independent storage.
+            if (posits.Length == 0) return startingValue + new Quire((ushort)QuireSize);
+
+            // Hastlayer writes class parameters back to callers. Start with an independent result.
+            var sum = startingValue + (Quire)posits[0];
+            for (var i = 1; i < posits.Length; i++) sum += (Quire)posits[i];
+            return sum;
+        }
+
+        public static <#= modifier #><#= type #> FusedDotProduct(<#= type #>[] positArray1, <#= type #>[] positArray2)
+        {
+            if (positArray1.Length != positArray2.Length) return new <#= type #>(NaRBitMask, fromBitMask: true);
+
+            var sum = new Quire((ushort)QuireSize);
+            for (var i = 0; i < positArray1.Length; i++)
+            {
+                sum = QuireMultiplyAdd(sum, positArray1[i], positArray2[i]);
+            }
+
+            return new <#= type #>(sum);
+        }
+
+        public static <#= modifier #><#= type #> FusedMultiplyAdd(<#= type #> a, <#= type #> b, <#= type #> c) =>
+            new <#= type #>(QuireMultiplyAdd((Quire)c, a, b));
+
+        public static <#= modifier #><#= type #> FusedAddMultiply(<#= type #> a, <#= type #> b, <#= type #> c) =>
+            new <#= type #>(QuireMultiplyAdd(MultiplyIntoQuire(a, c), b, c));
+
+        public static <#= modifier #><#= type #> FusedMultiplyMultiplySubtract(<#= type #> a, <#= type #> b, <#= type #> c, <#= type #> d) =>
+            new <#= type #>(QuireMultiplySubtract(MultiplyIntoQuire(a, b), c, d));
+<#+
+}
+
+string GenerateQuireConstructor(string type, string storage, int size)
+{
+    var code = new StringBuilder();
+    var partial = type == "Posit32" ? "partial " : string.Empty;
+    code.AppendLine("        /// <summary>Rounds the matching quire once per section 4.1 without modifying it.</summary>");
+    code.AppendLine("        /// <exception cref=\"ArgumentException\">The quire width does not match this precision.</exception>");
+    code.AppendLine("        public " + partial + type + "(Quire q)");
+    code.AppendLine(@"        {
+            if (q.Size != QuireSize || q.SegmentCount != QuireSize / 64)
+            {
+                throw new ArgumentException(""Quire width must be 16 times the posit precision."", nameof(q));
+            }
+
+            const ulong topBit = 1UL << 63;
+            var negative = q.Segments[(QuireSize / 64) - 1] >= topBit;
+            var carry = negative;
+            var scale = 0;
+            ulong significand = 0, next = 0, sticky = 0;
+            ulong previous = 0, lower = 0;
+            for (var i = 0; i < QuireSize / 64; i++)
+            {
+                // Take the magnitude low limb first. Only the reserved NaR retains the sign bit.
+                var limb = q.Segments[i];
+                if (negative)
+                {
+                    limb = carry ? 0UL - limb : ~limb;
+                    carry = carry && limb == 0;
+                }
+
+                if (limb != 0)
+                {
+                    scale = (i * 64) + 63 - QuireFractionSize;
+                    significand = limb;
+                    next = previous;
+                    sticky = lower;
+                }
+
+                lower |= previous;
+                previous = limb;
+            }
+
+            if (significand == 0)
+            {
+                PositBits = EmptyBitMask;
+                return;
+            }
+
+            if (scale == QuireSize - 1 - QuireFractionSize && significand >= topBit)
+            {
+                PositBits = NaRBitMask;
+                return;
+            }
+
+            // At most 63 shifts: the leading limb is nonzero.
+            while (significand < topBit)
+            {
+                significand = (significand << 1) | (next >> 63);
+                next <<= 1;
+                scale--;
+            }
+");
+    AppendE2Rounding(code, new E2Word(size, 64), "significand", true,
+        "(sticky | next | (significand & uint.MaxValue)) != 0", new[]
+        {
+            "The low 32 bits are below U1 even at maximum precision. Include them in sticky",
+            "because shifting behind a long regime can discard them.",
+        });
+    code.AppendLine();
+    code.AppendLine("            var resultBits = (" + storage + ")magnitude;");
+    code.AppendLine("            PositBits = negative ? GetTwosComplement(resultBits) : resultBits;");
+    code.Append("        }");
+    return code.ToString();
+}
+
+string GenerateFormattingMembers(int size, bool compatibility)
+{
+    var modifier = compatibility ? "partial " : "";
+    var code = new StringBuilder();
+    code.AppendLine("        public override " + modifier + "string ToString() => ToString(CultureInfo.InvariantCulture);");
+    code.AppendLine();
+    code.AppendLine("        public " + modifier + "string ToString(string format, IFormatProvider formatProvider)");
+    code.AppendLine(@"        {
+            var characters = new uint[PositDecimal.Capacity];
+            var status = FormatDecimal(characters, characters.Length, out var length);
+            if (status != PositDecimal.Success) throw new OverflowException(""Posit decimal output exceeds capacity."");
+            return PositDecimal.GetText(characters, length, format, formatProvider);
+        }
+");
+    code.AppendLine("        public " + modifier + "string ToString(IFormatProvider provider) => ToString(null, provider);");
+    code.AppendLine();
+    code.AppendLine("        /// <summary>Writes exact invariant ASCII and returns a <see cref=\"PositDecimal\"/> status.</summary>");
+    code.AppendLine(@"        public int FormatDecimal(uint[] characters, int capacity, out int length)
+        {
+            var negative = (PositBits & SignBitMask) != 0;
+            ulong value = negative ? GetTwosComplement(PositBits) : PositBits;
+            if (value == 0 || value == NaRBitMask)
+            {
+                return PositDecimal.Write(characters, capacity, out length, negative, 0, 0);
+            }
+
+            const ulong topBit = 1UL << 63;");
+    AppendE2OperandDecoding(code, new E2Word(size, 64), "value");
+    code.Append(@"            var significand = (uint)(valueSignificand << (33 - Size));
+            return PositDecimal.Write(characters, capacity, out length, negative, significand, valueScale);
+        }");
+    return code.ToString();
+}
+
+string GenerateDecimalMembers(string type, string storage, int size, bool compatibility)
+{
+    var code = new StringBuilder();
+    var modifier = compatibility ? "static partial " : "";
+    var provider = compatibility ? "CultureInfo.InvariantCulture" : "provider";
+    code.AppendLine("        public " + modifier + type + " Parse(string number" + (compatibility ? "" : ", IFormatProvider provider") + ")");
+    code.AppendLine("        {");
+    code.AppendLine("            var characters = PositDecimal.GetCharacters(number, " + provider + ");");
+    code.AppendLine("            var result = ParseDecimal(characters, characters.Length, out var status);");
+    code.AppendLine("            if (status != PositDecimal.Success) throw new FormatException(\"Invalid posit decimal input.\");");
+    code.AppendLine("            return result;");
+    code.AppendLine("        }");
+    code.AppendLine();
+    code.AppendLine("        public " + modifier + "bool TryParse(string number, out " + type + " positResult)");
+    code.AppendLine("        {");
+    code.AppendLine("            positResult = default;");
+    code.AppendLine("            if (number == null || number.Length > PositDecimal.Capacity) return false;");
+    code.AppendLine("            var characters = PositDecimal.GetCharacters(number, CultureInfo.InvariantCulture);");
+    code.AppendLine("            positResult = ParseDecimal(characters, characters.Length, out var status);");
+    code.AppendLine("            return status == PositDecimal.Success;");
+    code.AppendLine("        }");
+    code.AppendLine();
+    code.AppendLine("        /// <summary>Parses ASCII codes, returning a <see cref=\"PositDecimal\"/> status separately from the value.</summary>");
+    code.AppendLine("        public static " + type + " ParseDecimal(uint[] characters, int length, out int status)");
+    code.AppendLine("        {");
+    code.AppendLine("            var significand = PositDecimal.Read(characters, length, out status, out var isNaR, out var negative, out var scale);");
+    code.AppendLine("            if (significand == 0) return new " + type + "(isNaR ? NaRBitMask : EmptyBitMask, fromBitMask: true);");
+    code.AppendLine();
+    code.AppendLine("            const ulong topBit = 1UL << 63;");
+    AppendE2Rounding(code, new E2Word(size, 64), "(ulong)significand << 32", true, null, new[]
+    {
+        "The low sticky bit stays below U1 but survives even the longest regime shift (31)."
+    });
+    code.AppendLine();
+    code.AppendLine("            var bits = (" + storage + ")magnitude;");
+    code.AppendLine("            return new " + type + "(negative ? GetTwosComplement(bits) : bits, fromBitMask: true);");
+    code.Append("        }");
+    return code.ToString();
+}
+
+string GenerateToQuire(string type, int size)
+{
+    var code = new StringBuilder();
+    if (type == "Posit32")
+    {
+        code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+        code.AppendLine("        private static partial Quire ToQuire(uint bits)");
+        code.AppendLine("        {");
+    }
+    else
+    {
+        code.AppendLine("        /// <summary>Converts exactly to the matching quire, preserving zero and NaR.</summary>");
+        code.AppendLine("        public static explicit operator Quire(" + type + " x)");
+        code.AppendLine("        {");
+        code.AppendLine("            var bits = x.PositBits;");
+    }
+
+    code.AppendLine(@"            const ulong topBit = 1UL << 63;
+            var result = new Quire((ushort)QuireSize);
+            if ((bits & (SignBitMask - 1)) == 0)
+            {
+                if (bits == NaRBitMask) result.Segments[(QuireSize / 64) - 1] = topBit;
+            }
+            else
+            {
+                var negative = (bits & SignBitMask) != 0;
+                ulong value = negative ? GetTwosComplement(bits) : bits;");
+    AppendE2OperandDecoding(code, new E2Word(size, 64), "value", "                ");
+    code.Append(@"                // Move the hidden bit from Size - 2 to QuireFractionSize + valueScale. The entire
+                // significand fits in at most two limbs, with room to spare at both ends (section 3.4).
+                var shift = QuireFractionSize + valueScale - (Size - 2);
+                var index = shift >> 6;
+                var offset = shift & 63;
+                result.Segments[index] = valueSignificand << offset;
+                if (offset + Size - 1 > 64)
+                {
+                    result.Segments[index + 1] = valueSignificand >> (64 - offset);
+                }
+
+                if (negative)
+                {
+                    var carry = true;
+                    for (var i = index; i < QuireSize / 64; i++)
+                    {
+                        var limb = result.Segments[i];
+                        result.Segments[i] = carry ? 0UL - limb : ~limb;
+                        carry = carry && limb == 0;
+                    }
+                }
+            }
+
+            return result;
+        }");
+    code.AppendLine();
+    code.AppendLine();
+    code.AppendLine("        /// <summary>Adds the posit exactly to a matching quire without modifying it.</summary>");
+    code.AppendLine("        public static Quire operator +(Quire left, " + type + " right) => left + (Quire)right;");
+    code.AppendLine();
+    code.AppendLine("        /// <summary>Subtracts the posit exactly from a matching quire without modifying it.</summary>");
+    code.Append("        public static Quire operator -(Quire left, " + type + " right) => left - (Quire)right;");
+    return code.ToString();
+}
+
+string GenerateIntegerMembers(string type, string storage, int size)
+{
+    var code = new StringBuilder();
+    var unsignedTypes = new[] { "byte", "ushort", "uint", "ulong" };
+    var signedTypes = new[] { "sbyte", "short", "int", "long" };
+    for (var i = 0; i < unsignedTypes.Length; i++)
+    {
+        var signBit = "1UL << " + FormatInvariant((8 << i) - 1);
+        foreach (var integer in new[] { signedTypes[i], unsignedTypes[i] })
+        {
+            var signed = integer == signedTypes[i];
+            var arguments = signBit + ", signed: " + (signed ? "true" : "false");
+            // Posit32 keeps its existing constructor and cast declaration positions.
+            if (type != "Posit32" || i != 2)
+            {
+                var bits = signed ? "(" + unsignedTypes[i] + ")value" : "value";
+                code.AppendLine("        public " + type + "(" + integer + " value) =>");
+                code.AppendLine("            PositBits = FromIntegerBits(" + bits + ", " + arguments + ");");
+                code.AppendLine();
+            }
+            if (type != "Posit32" || integer != "int")
+            {
+                code.AppendLine("        public static explicit operator " + integer + "(" + type + " x) =>");
+                code.AppendLine("            (" + integer + ")ToIntegerBits(x.PositBits, " + arguments + ");");
+                code.AppendLine();
+            }
+        }
+    }
+
+    foreach (var signed in new[] { true, false })
+    {
+        var native = signed ? "nint" : "nuint";
+        var small = signed ? "int" : "uint";
+        var large = signed ? "long" : "ulong";
+        var wide = signed ? "Int128" : "UInt128";
+        var flag = signed ? "true" : "false";
+        code.AppendLine("        public " + type + "(" + native + " value) =>");
+        code.AppendLine("            this = " + native + ".Size == 4 ? new " + type + "((" + small + ")value) : new " + type + "((" + large + ")value);");
+        code.AppendLine();
+        code.AppendLine("        public static explicit operator " + native + "(" + type + " x) =>");
+        code.AppendLine("            (" + native + ")(" + native + ".Size == 4 ? (" + small + ")x : (" + large + ")x);");
+        code.AppendLine();
+        code.AppendLine("        public " + type + "(" + wide + " value) =>");
+        code.AppendLine("            this = FromInt128Bits((ulong)value, (ulong)(value >> 64), signed: " + flag + ");");
+        code.AppendLine();
+        code.AppendLine("        public static explicit operator " + wide + "(" + type + " x)");
+        code.AppendLine("        {");
+        code.AppendLine("            var low = x.ToInt128Bits(signed: " + flag + ", out var high);");
+        code.AppendLine("            return ((" + wide + ")high << 64) | low;");
+        code.AppendLine("        }");
+        code.AppendLine();
+    }
+
+    // Specialize at generation time so narrow hardware paths never allocate or shift a second limb.
+    var word = new E2Word(size, 64);
+    AppendIntegerKernels(code, type, storage, word, false);
+    code.AppendLine();
+    AppendIntegerKernels(code, type, storage, word, true);
+    return code.ToString();
+}
+
+void AppendIntegerKernels(StringBuilder code, string type, string storage, E2Word word, bool wide)
+{
+    code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+    if (wide)
+    {
+        code.AppendLine("        public static " + type + " FromInt128Bits(ulong low, ulong high, bool signed)");
+        code.AppendLine(@"        {
+            const ulong topBit = 1UL << 63;
+            if (high == topBit && low == 0) return new " + type + @"(NaRBitMask, fromBitMask: true);
+            if ((high | low) == 0) return new " + type + @"(EmptyBitMask, fromBitMask: true);
+
+            var negative = signed && high >= topBit;
+            if (negative)
+            {
+                high = low == 0 ? 0UL - high : ~high;
+                low = 0UL - low;
+            }
+
+            var significand = high == 0 ? low : high;
+            var tail = high == 0 ? 0UL : low;
+            var scale = high == 0 ? 63 : 127;");
+    }
+    else
+    {
+        code.AppendLine("        private static " + storage + " FromIntegerBits(ulong bits, ulong signBit, bool signed)");
+        code.AppendLine(@"        {
+            if (bits == signBit) return NaRBitMask;
+            if (bits == 0) return EmptyBitMask;
+
+            const ulong topBit = 1UL << 63;
+            var negative = signed && bits > signBit;
+            // Subtraction modulo 2^64 also covers a 64-bit source (signBit << 1 is then zero).
+            var significand = negative ? (signBit << 1) - bits : bits;
+            var scale = 63;");
+    }
+    code.AppendLine("            while (significand < topBit)");
+    code.AppendLine("            {");
+    if (wide)
+    {
+        code.AppendLine("                significand = (significand << 1) | (tail >> 63);");
+        code.AppendLine("                tail <<= 1;");
+    }
+    else code.AppendLine("                significand <<= 1;");
+    code.AppendLine("                scale--;");
+    code.AppendLine("            }");
+    code.AppendLine();
+    var sticky = (wide ? "tail != 0 || " : "") + "(significand & uint.MaxValue) != 0";
+    AppendE2Rounding(code, word, "significand", false, sticky, new[]
+    {
+        wide ? "At most 32 bits fall off (scale < 120). The tail and low half lie below the U1 bit," :
+            "At most 18 bits fall off (scale <= 63). The entire low half is below the U1 bit,",
+        wide ? "so their OR preserves every discarded bit needed to distinguish a tie." :
+            "so its OR preserves all such bits without turning a tie into a round-up.",
+    });
+    code.AppendLine();
+    code.AppendLine("            var resultBits = (" + storage + ")magnitude;");
+    var result = "negative ? GetTwosComplement(resultBits) : resultBits";
+    code.AppendLine("            return " + (wide ? "new " + type + "(" + result + ", fromBitMask: true)" : result) + ";");
+    code.AppendLine("        }");
+    code.AppendLine();
+    code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+    if (wide)
+    {
+        code.AppendLine(@"        public ulong ToInt128Bits(bool signed, out ulong high)
+        {
+            var bits = PositBits;
+            const ulong topBit = 1UL << 63;
+            high = 0;
+            if ((bits & (SignBitMask - 1)) == 0)
+            {
+                if (bits == NaRBitMask) high = topBit;
+                return 0;
+            }");
+        code.AppendLine();
+    }
+    else
+    {
+        code.AppendLine("        private static ulong ToIntegerBits(" + storage + " bits, ulong signBit, bool signed)");
+        code.AppendLine("        {");
+        code.AppendLine("            if ((bits & (SignBitMask - 1)) == 0) return bits == EmptyBitMask ? 0UL : signBit;");
+        code.AppendLine();
+        code.AppendLine("            const ulong topBit = 1UL << 63;");
+    }
+    code.AppendLine("            var negative = (bits & SignBitMask) != 0;");
+    code.AppendLine("            ulong value = negative ? GetTwosComplement(bits) : bits;");
+    AppendE2OperandDecoding(code, word, "value");
+    code.AppendLine("            ulong magnitude;");
+    code.AppendLine("            if (valueScale >= 64)");
+    code.AppendLine("            {");
+    if (wide)
+    {
+        code.AppendLine(@"                // Scales 64..120 are already integral. Split the aligned significand across both limbs.
+                var aligned = valueSignificand << (65 - Size);
+                high = aligned >> (127 - valueScale);
+                magnitude = aligned << (valueScale - 63);");
+    }
+    else code.AppendLine("                magnitude = signBit;");
+    code.AppendLine("            }");
+    code.AppendLine("            else if (valueScale < 0)");
+    code.AppendLine("            {");
+    code.AppendLine("                // Half ties to zero, including for negative inputs to unsigned conversions.");
+    code.AppendLine("                magnitude = valueScale == -1 && valueSignificand > (1UL << (Size - 2)) ? 1UL : 0UL;");
+    code.AppendLine("            }");
+    code.AppendLine("            else");
+    code.AppendLine("            {");
+    code.AppendLine("                // Align the hidden bit at 63. The low 63 bits after scaling are the exact fraction.");
+    code.AppendLine("                var significand = valueSignificand << (65 - Size);");
+    code.AppendLine("                magnitude = significand >> (63 - valueScale);");
+    code.AppendLine("                var remainder = (significand << valueScale) & (topBit - 1);");
+    code.AppendLine("                if (remainder > (topBit >> 1) || (remainder == (topBit >> 1) && (magnitude & 1) != 0))");
+    code.AppendLine("                {");
+    code.AppendLine("                    magnitude++;");
+    code.AppendLine("                }");
+    code.AppendLine("            }");
+    code.AppendLine();
+    if (wide)
+    {
+        code.AppendLine(@"            // Every finite magnitude fits Int128; only a negative nonzero integer is outside UInt128.
+            if (!negative || (high | magnitude) == 0) return magnitude;
+            if (!signed)
+            {
+                high = topBit;
+                return 0;
+            }
+
+            high = magnitude == 0 ? 0UL - high : ~high;
+            return 0UL - magnitude;");
+    }
+    else
+    {
+        code.AppendLine("            // The signed minimum has the same bits as the out-of-range sentinel.");
+        code.AppendLine("            var limit = signed ? signBit - 1 : signBit | (signBit - 1);");
+        code.AppendLine("            var result = negative ? 0UL - magnitude : magnitude;");
+        code.AppendLine("            return magnitude > limit || (!signed && negative && magnitude != 0) ? signBit : result;");
+    }
+    code.AppendLine("        }");
+}
+
+string GenerateIeeeMembers(string type, string storage, int size)
+{
+    var code = new StringBuilder();
+    var word = new E2Word(size, 64);
+    foreach (var format in new[]
+    {
+        new { Name = "Half", Real = "Half", Bits = "ushort", Word = "UInt16", Parameters = "10, 15" },
+        new { Name = "Single", Real = "float", Bits = "uint", Word = "UInt32", Parameters = "23, 127" },
+        new { Name = "Double", Real = "double", Bits = "ulong", Word = "UInt64", Parameters = "52, 1023" },
+    })
+    {
+        var from = "From" + format.Name + "Bits";
+        var to = "To" + format.Name + "Bits";
+        if (type != "Posit32" || format.Name == "Half")
+        {
+            var parameter = format.Real.ToLowerInvariant() + "Bits";
+            code.AppendLine("        public " + type + "(" + format.Real + " " + parameter + ") =>");
+            code.AppendLine("            this = " + from + "(BitConverter." + format.Name + "To" + format.Word + "Bits(" + parameter + "));");
+            code.AppendLine();
+            code.AppendLine("        public static explicit operator " + format.Real + "(" + type + " x) =>");
+            code.AppendLine("            BitConverter." + format.Word + "BitsTo" + format.Name + "(x." + to + "());");
+            code.AppendLine();
+        }
+
+        code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+        code.AppendLine("        public static " + type + " " + from + "(" + format.Bits + " bits) =>");
+        code.AppendLine("            new(FromIeeeBits(bits, " + format.Parameters + "), fromBitMask: true);");
+        code.AppendLine();
+        code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+        code.AppendLine("        public " + format.Bits + " " + to + "() =>");
+        code.AppendLine("            (" + format.Bits + ")ToIeeeBits(PositBits, " + format.Parameters + ");");
+        code.AppendLine();
+    }
+
+    code.AppendLine("        private static " + storage + " FromIeeeBits(ulong bits, int fractionSize, int bias)");
+    code.AppendLine(@"        {
+            const ulong topBit = 1UL << 63;
+            var hidden = 1UL << fractionSize;
+            var signAndExponent = (int)(bits >> fractionSize);
+            var exponentMask = (bias << 1) + 1;
+            var exponent = signAndExponent & exponentMask;
+            if (exponent == exponentMask) return NaRBitMask;
+
+            var negative = signAndExponent > exponentMask;
+            var significand = bits & (hidden - 1);
+            var scale = exponent - bias;
+            if (exponent == 0)
+            {
+                if (significand == 0) return EmptyBitMask;
+                scale++;
+                while (significand < hidden)
+                {
+                    significand <<= 1;
+                    scale--;
+                }
+            }
+            else
+            {
+                significand |= hidden;
+            }
+
+            significand <<= 63 - fractionSize;");
+    AppendE2Rounding(code, word, "significand", true, "(significand & uint.MaxValue) != 0", new[]
+    {
+        "Packing drops at most 32 bits. All are below U1, so their OR supplies the sticky bit.",
+    });
+    code.AppendLine();
+    code.AppendLine("            var resultBits = (" + storage + ")magnitude;");
+    code.AppendLine("            return negative ? GetTwosComplement(resultBits) : resultBits;");
+    code.AppendLine("        }");
+    code.AppendLine();
+    code.AppendLine("        private static ulong ToIeeeBits(" + storage + " bits, int fractionSize, int bias)");
+    code.AppendLine(@"        {
+            if (bits == EmptyBitMask) return 0;
+            var maxExponent = bias << 1;
+            var infinity = (ulong)(maxExponent + 1) << fractionSize;
+            var signBit = (ulong)(maxExponent + 2) << fractionSize;
+            if (bits == NaRBitMask) return signBit | infinity | (1UL << (fractionSize - 1));
+
+            const ulong topBit = 1UL << 63;
+            var negative = (bits & SignBitMask) != 0;
+            ulong value = negative ? GetTwosComplement(bits) : bits;");
+    AppendE2OperandDecoding(code, word, "value");
+    code.AppendLine(@"            var sign = negative ? signBit : 0UL;
+            var exponent = valueScale + bias;
+            if (exponent > maxExponent) return sign | infinity;
+            if (exponent < -fractionSize) return sign;
+
+            // Align at bit 62 so even half a subnormal unit needs only a 63-bit shift.
+            var significand = valueSignificand << (64 - Size);
+            var shift = 62 - fractionSize;
+            if (exponent < 1)
+            {
+                shift += 1 - exponent;
+                exponent = 1;
+            }
+
+            var rounded = significand >> shift;
+            var half = 1UL << (shift - 1);
+            var remainder = significand & ((half << 1) - 1);
+            if (remainder > half || (remainder == half && (rounded & 1) != 0)) rounded++;
+
+            // The hidden bit contributes one exponent unit. Addition carries through to infinity if needed.
+            return sign | (((ulong)(exponent - 1) << fractionSize) + rounded);
+        }");
+    return code.ToString();
+}
+
+string GenerateNaRMembers(string underlyingStructName)
+{
+    return
+        "        public const " + underlyingStructName + " NaRBitMask = NaNBitMask;\r\n" +
+        "\r\n" +
+        "        [MethodImpl(MethodImplOptions.AggressiveInlining)]\r\n" +
+        "        public bool IsNaR() => PositBits == NaRBitMask;\r\n" +
+        "\r\n" +
+        "        [MethodImpl(MethodImplOptions.AggressiveInlining)]\r\n" +
+        "        public bool IsNegative() => (PositBits & SignBitMask) != EmptyBitMask && !IsNaR();";
+}
+
+string GenerateUnaryMembers(string positStructName, string underlyingStructName)
+{
+    var code = new StringBuilder();
+    code.AppendLine();
+    code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+    code.AppendLine("        public static " + positStructName + " Negate(" + positStructName + " input) =>");
+    code.AppendLine("            new " + positStructName + "(GetTwosComplement(input.PositBits), fromBitMask: true);");
+    code.AppendLine();
+    code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+    code.AppendLine("        public static " + positStructName + " Sign(" + positStructName + " input)");
+    code.AppendLine("        {");
+    code.AppendLine("            if (input.IsNaR() || input.IsZero()) return input;");
+    code.AppendLine("            return new " + positStructName + "(");
+    code.AppendLine("                input.IsPositive() ? FirstRegimeBitBitMask : GetTwosComplement(FirstRegimeBitBitMask),");
+    code.AppendLine("                fromBitMask: true);");
+    code.AppendLine("        }");
+
+    foreach (var name in new string[] { "NearestInt", "Ceiling", "Floor" })
+    {
+        code.AppendLine();
+        code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+        code.AppendLine("        public static " + positStructName + " " + name + "(" + positStructName + " input)");
+        code.AppendLine("        {");
+        code.AppendLine("            if (input.IsNaR() || input.IsZero()) return input;");
+        code.AppendLine("            var magnitude = Abs(input);");
+        code.AppendLine("            var negative = !input.IsPositive();");
+        code.AppendLine("            " + underlyingStructName + " resultBits;");
+        code.AppendLine("            if (magnitude.PositBits < FirstRegimeBitBitMask)");
+        code.AppendLine("            {");
+        if (name == "NearestInt")
+        {
+            code.AppendLine("                const " + underlyingStructName + " halfBits = FirstRegimeBitBitMask - (1 << (Size - 3 - MaximumExponentSize));");
+            code.AppendLine("                resultBits = magnitude.PositBits > halfBits ? FirstRegimeBitBitMask : EmptyBitMask;");
+        }
+        else
+        {
+            code.AppendLine("                resultBits = " + (name == "Floor" ? "negative" : "!negative") +
+                " ? FirstRegimeBitBitMask : EmptyBitMask;");
+        }
+        code.AppendLine("            }");
+        code.AppendLine("            else");
+        code.AppendLine("            {");
+        code.AppendLine("                var scale = magnitude.CalculateScaleFactor();");
+        code.AppendLine("                var fractionalBits = (int)magnitude.FractionSizeWithoutSignCheck() - scale;");
+        code.AppendLine("                // Integral values can exceed every machine integer type; preserve their encoding.");
+        code.AppendLine("                if (fractionalBits <= 0) return input;");
+        code.AppendLine();
+        code.AppendLine("                var unit = 1U << fractionalBits;");
+        code.AppendLine("                var remainder = magnitude.PositBits & (unit - 1);");
+        code.AppendLine("                if (remainder == 0) return input;");
+        code.AppendLine("                var truncated = magnitude.PositBits & ~(unit - 1);");
+        if (name == "NearestInt")
+        {
+            code.AppendLine("                // At scale zero the integer's one bit is implicit, not an encoding bit.");
+            code.AppendLine("                var odd = scale == 0 || ((truncated >> fractionalBits) & 1) != 0;");
+            code.AppendLine("                if (remainder > (unit >> 1) || (remainder == (unit >> 1) && odd)) truncated += unit;");
+        }
+        else
+        {
+            code.AppendLine("                if (" + (name == "Floor" ? "negative" : "!negative") + ") truncated += unit;");
+        }
+        code.AppendLine("                resultBits = (" + underlyingStructName + ")truncated;");
+        code.AppendLine("            }");
+        code.AppendLine();
+        code.AppendLine("            return new " + positStructName + "(negative ? GetTwosComplement(resultBits) : resultBits, fromBitMask: true);");
+        code.AppendLine("        }");
+    }
+
+    foreach (var name in new string[] { "Next", "Prior" })
+    {
+        code.AppendLine();
+        code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+        code.AppendLine("        public static " + positStructName + " " + name + "(" + positStructName + " input) =>");
+        code.AppendLine("            new " + positStructName + "(unchecked((" + underlyingStructName +
+            ")(input.PositBits " + (name == "Next" ? "+" : "-") + " 1)), fromBitMask: true);");
+    }
+
+    return code.ToString();
+}
+
+string GenerateComparisonMember(string positStructName, string signedType, bool isPartialImplementation)
+{
+    var partial = isPartialImplementation ? " partial" : string.Empty;
+    return
+        "        [MethodImpl(MethodImplOptions.AggressiveInlining)]\r\n" +
+        "        public" + partial + " int CompareTo(" + positStructName + " obj)\r\n" +
+        "        {\r\n" +
+        "            var left = unchecked((" + signedType + ")PositBits);\r\n" +
+        "            var right = unchecked((" + signedType + ")obj.PositBits);\r\n" +
+        "            if (left < right) return -1;\r\n" +
+        "            if (left > right) return 1;\r\n" +
+        "            return 0;\r\n" +
+        "        }";
+}
+
+string GeneratePrecisionConversionMembers()
+{
+    return
+        "\r\n" +
+        "        [MethodImpl(MethodImplOptions.AggressiveInlining)]\r\n" +
+        "        internal static uint ConvertE2PrecisionBits(uint sourceBits, int sourceSize, int destinationSize)\r\n" +
+        "        {\r\n" +
+        "            if (sourceSize <= destinationSize) return sourceBits << (destinationSize - sourceSize);\r\n" +
+        "\r\n" +
+        "            var sourceNaR = 1U << (sourceSize - 1);\r\n" +
+        "            var destinationSign = 1U << (destinationSize - 1);\r\n" +
+        "            var destinationMask = (destinationSign << 1) - 1;\r\n" +
+        "            if (sourceBits == sourceNaR) return destinationSign;\r\n" +
+        "            if (sourceBits == 0) return 0;\r\n" +
+        "\r\n" +
+        "            var shift = sourceSize - destinationSize;\r\n" +
+        "            var sourceValue = sourceSize == 32\r\n" +
+        "                ? unchecked((int)sourceBits)\r\n" +
+        "                : (int)(sourceBits << (32 - sourceSize)) >> (32 - sourceSize);\r\n" +
+        "            var destinationMaximum = destinationSign - 1;\r\n" +
+        "            var maximumAtSourcePrecision = (int)destinationMaximum << shift;\r\n" +
+        "            if (sourceValue > maximumAtSourcePrecision) return destinationMaximum;\r\n" +
+        "            if (sourceValue < -maximumAtSourcePrecision) return unchecked(0U - destinationMaximum) & destinationMask;\r\n" +
+        "\r\n" +
+        "            var minimumAtSourcePrecision = 1 << shift;\r\n" +
+        "            if (sourceValue > -minimumAtSourcePrecision && sourceValue < minimumAtSourcePrecision)\r\n" +
+        "            {\r\n" +
+        "                return sourceValue < 0 ? destinationMask : 1;\r\n" +
+        "            }\r\n" +
+        "\r\n" +
+        "            var discardedMask = (1U << shift) - 1;\r\n" +
+        "            if ((sourceBits & discardedMask) == 0) return (sourceBits >> shift) & destinationMask;\r\n" +
+        "\r\n" +
+        "            var lower = sourceValue >> shift;\r\n" +
+        "            var lowerBits = (uint)lower & destinationMask;\r\n" +
+        "            var extendedMask = (1U << (destinationSize + 1)) - 1;\r\n" +
+        "            var boundaryBits = ((lowerBits << 1) | 1) & extendedMask;\r\n" +
+        "            var boundarySign = 1U << destinationSize;\r\n" +
+        "            var boundary = (boundaryBits & boundarySign) == 0\r\n" +
+        "                ? (int)boundaryBits\r\n" +
+        "                : unchecked((int)(boundaryBits | ~extendedMask));\r\n" +
+        "            var boundaryAtSourcePrecision = boundary << (shift - 1);\r\n" +
+        "\r\n" +
+        "            // Signed encoding order is numeric order; U1 is the literal section 4.1 boundary.\r\n" +
+        "            return sourceValue < boundaryAtSourcePrecision ||\r\n" +
+        "                (sourceValue == boundaryAtSourcePrecision && (lowerBits & 1) == 0)\r\n" +
+        "                    ? lowerBits\r\n" +
+        "                    : (lowerBits + 1) & destinationMask;\r\n" +
+        "        }\r\n" +
+        "\r\n" +
+        "        public static explicit operator Posit32(Posit8E2 value) =>\r\n" +
+        "            new Posit32(ConvertE2PrecisionBits(value.PositBits, 8, 32), fromBitMask: true);\r\n" +
+        "\r\n" +
+        "        public static explicit operator Posit32(Posit16E2 value) =>\r\n" +
+        "            new Posit32(ConvertE2PrecisionBits(value.PositBits, 16, 32), fromBitMask: true);\r\n" +
+        "\r\n" +
+        "        public static explicit operator Posit32(Posit32E2 value) =>\r\n" +
+        "            new Posit32(value.PositBits, fromBitMask: true);\r\n" +
+        "\r\n" +
+        "        public static explicit operator Posit8E2(Posit32 value) =>\r\n" +
+        "            new Posit8E2((byte)ConvertE2PrecisionBits(value.PositBits, 32, 8), fromBitMask: true);\r\n" +
+        "\r\n" +
+        "        public static explicit operator Posit16E2(Posit32 value) =>\r\n" +
+        "            new Posit16E2((ushort)ConvertE2PrecisionBits(value.PositBits, 32, 16), fromBitMask: true);\r\n" +
+        "\r\n" +
+        "        public static explicit operator Posit32E2(Posit32 value) =>\r\n" +
+        "            new Posit32E2(value.PositBits, fromBitMask: true);\r\n";
+}
+
+string GenerateBitLevelHelperMembers(
+    string positStructName,
+    string underlyingStructName,
+    bool includeExplicitCast,
+    bool isPartialImplementation)
+{
+    var code = new StringBuilder();
+    var partial = isPartialImplementation ? " partial" : string.Empty;
+    var absoluteMagnitude = "(input.PositBits ^ maskOfSignBits) + signBit";
+    if (includeExplicitCast) absoluteMagnitude = "(" + underlyingStructName + ")(" + absoluteMagnitude + ")";
+    var twoComplement = "~bits + 1";
+    if (includeExplicitCast) twoComplement = "(" + underlyingStructName + ")(" + twoComplement + ")";
+
+    code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+    code.AppendLine("        public static" + partial + " " + positStructName + " Abs(" + positStructName + " input)");
+    code.AppendLine("        {");
+    code.AppendLine("            var signBit = input.PositBits >> (Size - 1);");
+    code.AppendLine("            var maskOfSignBits = 0 - signBit;");
+    code.AppendLine();
+    code.AppendLine("            return new " + positStructName + "(" + absoluteMagnitude + ", fromBitMask: true);");
+    code.AppendLine("        }");
+    code.AppendLine();
+    code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+    code.AppendLine("        public static" + partial + " " + underlyingStructName + " GetTwosComplement(" + underlyingStructName + " bits) =>");
+    code.AppendLine("            " + twoComplement + ";");
+    return code.ToString();
+}
+
+string GenerateAdditionMember(string underlyingStructName, int size, bool isPartialImplementation)
+{
+    var word = new E2Word(size);
+    var partial = isPartialImplementation ? " partial" : string.Empty;
+    var code = new StringBuilder();
+
+    code.AppendLine("        // Adds the exact signed operands, then rounds once as sections 4.1 and 5.4 of the Posit Standard (2022) require.");
+    code.AppendLine("        // Significands keep the hidden bit at bit Size - 2, so only operands whose scales differ by more than three lose");
+    code.AppendLine("        // bits to alignment. Their sum then exceeds half the larger operand, putting the lost bits below every (Size + 1)-bit");
+    code.AppendLine("        // rounding boundary near the sum, so keeping their OR as a sticky bit preserves the correctly rounded result.");
+    code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+    code.AppendLine("        private static" + partial + " " + underlyingStructName + " AddBits(" + underlyingStructName + " leftBits, " +
+        underlyingStructName + " rightBits)");
+    code.AppendLine("        {");
+    code.AppendLine("            if (leftBits == NaNBitMask || rightBits == NaNBitMask) return NaNBitMask;");
+    code.AppendLine("            if (leftBits == EmptyBitMask) return rightBits;");
+    code.AppendLine("            if (rightBits == EmptyBitMask) return leftBits;");
+    code.AppendLine();
+    AppendE2OperandMagnitudes(code, word);
+    code.AppendLine("            var resultIsNegative = leftIsNegative;");
+    code.AppendLine("            if (left < right)");
+    code.AppendLine("            {");
+    code.AppendLine("                var smallerMagnitude = left;");
+    code.AppendLine("                left = right;");
+    code.AppendLine("                right = smallerMagnitude;");
+    code.AppendLine("                resultIsNegative = rightIsNegative;");
+    code.AppendLine("            }");
+    code.AppendLine();
+    AppendE2OperandDecoding(code, word);
+    code.AppendLine("            var scaleDifference = leftScale - rightScale;");
+    code.AppendLine("            " + word.WideStructName + " alignedRight = 1;");
+    code.AppendLine("            if (scaleDifference < " + FormatInvariant(size - 1) + ")");
+    code.AppendLine("            {");
+    code.AppendLine("                alignedRight = rightSignificand >> scaleDifference;");
+    code.AppendLine("                if ((alignedRight << scaleDifference) != rightSignificand) alignedRight |= 1;");
+    code.AppendLine("            }");
+    code.AppendLine();
+    code.AppendLine("            var sum = leftIsNegative == rightIsNegative");
+    code.AppendLine("                ? leftSignificand + alignedRight");
+    code.AppendLine("                : leftSignificand - alignedRight;");
+    code.AppendLine("            if (sum == 0) return EmptyBitMask;");
+    code.AppendLine();
+    code.AppendLine("            var mostSignificantBit = " + FormatInvariant(size - 1) + ";");
+    code.AppendLine("            while ((sum >> mostSignificantBit) == 0) mostSignificantBit--;");
+    code.AppendLine();
+    code.AppendLine("            var scale = leftScale + mostSignificantBit - " + FormatInvariant(size - 2) + ";");
+    AppendE2Rounding(
+        code,
+        word,
+        topAlignedSignificand: "sum << (" + FormatInvariant(word.WideSize - 1) + " - mostSignificantBit)",
+        clampsToMinPos: false,
+        stickyCondition: null,
+        comment: new[]
+        {
+            "Every posit value is a multiple of minPos, so a nonzero sum never needs the minPos clamp. Lay out the",
+            "unbounded encoding from the top bit and round it to nearest, ties to an even encoding: since encodings",
+            "are ordered like values, this is the section 4.1 comparison with the U1 boundary."
+        });
+    code.AppendLine();
+    code.AppendLine("            var resultBits = (" + underlyingStructName + ")magnitude;");
+    code.AppendLine("            return resultIsNegative ? GetTwosComplement(resultBits) : resultBits;");
+    code.Append("        }");
+    return code.ToString();
+}
+
+string GenerateMultiplicationMember(string underlyingStructName, int size, bool isPartialImplementation)
+{
+    var word = new E2Word(size);
+    var partial = isPartialImplementation ? " partial" : string.Empty;
+    var code = new StringBuilder();
+
+    code.AppendLine("        // Multiplies the exact operands, then rounds once as sections 4.1 and 5.4 of the Posit Standard (2022) require.");
+    code.AppendLine("        // The decoded significands have Size - 1 bits, so their product is exact in the word. No sticky bit is needed:");
+    code.AppendLine("        // with rl1, rl2 and rl the operand and result regime lengths, rl <= rl1 + rl2 - 1, and operand i has");
+    code.AppendLine("        // Size - 3 - rli fraction bits if that is positive. An operand without fraction bits gives no carry.");
+    code.AppendLine("        // An unclamped rl is at most Size - 1, so rl plus the product's fraction bits is at most " +
+        FormatInvariant((2 * size) - 6) + " of " + FormatInvariant(word.WideSize - 2) + " bits:");
+    code.AppendLine("        // the shift behind the regime drops no bit.");
+    code.AppendLine("        // A NaR operand wins over zero. Both checks must come first: the regime scans below never end for them.");
+    code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+    code.AppendLine("        private static" + partial + " " + underlyingStructName + " MultiplyBits(" + underlyingStructName + " leftBits, " +
+        underlyingStructName + " rightBits)");
+    code.AppendLine("        {");
+    code.AppendLine("            if (leftBits == NaNBitMask || rightBits == NaNBitMask) return NaNBitMask;");
+    code.AppendLine("            if (leftBits == EmptyBitMask || rightBits == EmptyBitMask) return EmptyBitMask;");
+    code.AppendLine();
+    AppendE2OperandMagnitudes(code, word);
+    code.AppendLine();
+    AppendE2OperandDecoding(code, word);
+    code.AppendLine("            // Both significands are in [2^" + FormatInvariant(size - 2) + ", 2^" + FormatInvariant(size - 1) +
+        "), so the product has its hidden bit at bit " + FormatInvariant((2 * size) - 4) + " or " + FormatInvariant((2 * size) - 3) +
+        "; carry tells which.");
+    code.AppendLine("            var product = leftSignificand * rightSignificand;");
+    code.AppendLine("            var carry = (int)(product >> " + FormatInvariant((2 * size) - 3) + ");");
+    code.AppendLine("            var scale = leftScale + rightScale + carry;");
+    code.AppendLine();
+    AppendE2Rounding(
+        code,
+        word,
+        topAlignedSignificand: "product << (" + FormatInvariant(word.WideSize - (2 * size) + 3) + " - carry)",
+        clampsToMinPos: true,
+        stickyCondition: null,
+        comment: new[]
+        {
+            "Lay out the unbounded encoding from the top bit and round it to nearest, ties to an even encoding: since",
+            "encodings are ordered like values, this is the section 4.1 comparison with the U1 boundary."
+        });
+    code.AppendLine();
+    code.AppendLine("            var resultBits = (" + underlyingStructName + ")magnitude;");
+    code.AppendLine("            return leftIsNegative != rightIsNegative ? GetTwosComplement(resultBits) : resultBits;");
+    code.Append("        }");
+    return code.ToString();
+}
+
+string GenerateFmmMember(string type, string storage, int size)
+{
+    var word = new E2Word(size, size == 8 ? 32 : 64);
+    var code = new StringBuilder();
+    code.AppendLine("        /// <summary>Returns the exact product of three factors rounded once (Posit Standard 2022, section 5.7).</summary>");
+    code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+    code.AppendLine("        public static " + type + " FMM(" + type + " a, " + type + " b, " + type + " c)");
+    code.AppendLine("        {");
+    code.AppendLine("            var leftBits = a.PositBits;");
+    code.AppendLine("            var rightBits = b.PositBits;");
+    code.AppendLine("            var thirdBits = c.PositBits;");
+    code.AppendLine("            if (leftBits == NaRBitMask || rightBits == NaRBitMask || thirdBits == NaRBitMask)");
+    code.AppendLine("                return new " + type + "(NaRBitMask, fromBitMask: true);");
+    code.AppendLine("            if (leftBits == EmptyBitMask || rightBits == EmptyBitMask || thirdBits == EmptyBitMask)");
+    code.AppendLine("                return new " + type + "(EmptyBitMask, fromBitMask: true);");
+    code.AppendLine();
+    AppendE2OperandMagnitudes(code, word);
+    code.AppendLine("            var thirdIsNegative = (thirdBits & SignBitMask) != EmptyBitMask;");
+    code.AppendLine("            " + word.WideStructName + " third = thirdIsNegative ? GetTwosComplement(thirdBits) : thirdBits;");
+    code.AppendLine();
+    foreach (var operand in new[] { "left", "right", "third" }) AppendE2OperandDecoding(code, word, operand);
+
+    var hiddenBit = 3 * (size - 5);
+    string sticky = null;
+    code.AppendLine("            // E2 has at most Size - 5 fraction bits, so each decoded significand ends in three zeros.");
+    code.AppendLine("            var pair = (leftSignificand >> 3) * (rightSignificand >> 3);");
+    code.AppendLine("            var factor = thirdSignificand >> 3;");
+    if (size == 32)
+    {
+        hiddenBit -= 32;
+        code.AppendLine("            // Split the 56-bit pair at bit 32. The low partial product fits 60 bits; its carry");
+        code.AppendLine("            // completes the upper 52 bits of the exact 84-bit product.");
+        code.AppendLine("            var lowProduct = (pair & uint.MaxValue) * factor;");
+        code.AppendLine("            var product = ((pair >> 32) * factor) + (lowProduct >> 32);");
+        sticky = "((lowProduct | significand) & uint.MaxValue) != 0";
+    }
+    else
+    {
+        code.AppendLine("            var product = pair * factor;");
+    }
+
+    code.AppendLine();
+    code.AppendLine("            // Three normalized factors give [1, 8), so the leading bit advances by 0, 1 or 2.");
+    code.AppendLine("            var carry = (int)(product >> " + FormatInvariant(hiddenBit + 1) + ");");
+    code.AppendLine("            if (carry > 2) carry = 2;");
+    code.AppendLine("            var scale = leftScale + rightScale + thirdScale + carry;");
+    code.AppendLine("            var significand = product << (" + FormatInvariant(word.WideSize - 1 - hiddenBit) + " - carry);");
+    code.AppendLine();
+    AppendE2Rounding(code, word, "significand", true, sticky, new[]
+    {
+        size == 32
+            ? "The upper 32 bits span U1. Keep all lower bits sticky across the regime shift."
+            : "The entire product fits even after the regime shift."
+    });
+    code.AppendLine();
+    code.AppendLine("            var resultBits = (" + storage + ")magnitude;");
+    code.AppendLine("            if ((leftIsNegative != rightIsNegative) != thirdIsNegative) resultBits = GetTwosComplement(resultBits);");
+    code.AppendLine("            return new " + type + "(resultBits, fromBitMask: true);");
+    code.Append("        }");
+    return code.ToString();
+}
+
+string GenerateDivisionMember(string underlyingStructName, int size, bool isPartialImplementation)
+{
+    var word = new E2Word(size);
+    var partial = isPartialImplementation ? " partial" : string.Empty;
+    var code = new StringBuilder();
+
+    code.AppendLine("        // Divides the exact operands, then rounds once as sections 4.1 and 5.4 of the Posit Standard (2022) require. One");
+    code.AppendLine("        // bounded integer division yields the hidden bit, every fraction bit a result can store and the (Size + 1)-bit");
+    code.AppendLine("        // rounding boundary bit. The exact quotient lies less than one quotient unit above the truncated one, so the");
+    code.AppendLine("        // remainder only decides whether a quotient on that boundary is exact; nonterminating quotients never tie.");
+    code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+    code.AppendLine("        private static" + partial + " " + underlyingStructName + " DivideBits(" + underlyingStructName + " leftBits, " +
+        underlyingStructName + " rightBits)");
+    code.AppendLine("        {");
+    code.AppendLine("            if (leftBits == NaNBitMask || rightBits == NaNBitMask || rightBits == EmptyBitMask) return NaNBitMask;");
+    code.AppendLine("            if (leftBits == EmptyBitMask) return EmptyBitMask;");
+    code.AppendLine();
+    AppendE2OperandMagnitudes(code, word);
+    code.AppendLine();
+    AppendE2OperandDecoding(code, word);
+    code.AppendLine("            // The significand ratio is in (1/2, 2), so the quotient has its hidden bit at bit Size - 3 or Size - 4. The");
+    code.AppendLine("            // appended zero bit of the latter case is below the rounding boundary bit, just as the remainder is.");
+    code.AppendLine("            var dividend = leftSignificand << " + FormatInvariant(size - 3) + ";");
+    code.AppendLine("            var quotient = dividend / rightSignificand;");
+    code.AppendLine("            var isInexact = quotient * rightSignificand != dividend;");
+    code.AppendLine("            var scale = leftScale - rightScale;");
+    code.AppendLine("            if (quotient < (" + word.One + " << " + FormatInvariant(size - 3) + "))");
+    code.AppendLine("            {");
+    code.AppendLine("                quotient <<= 1;");
+    code.AppendLine("                scale--;");
+    code.AppendLine("            }");
+    code.AppendLine();
+    AppendE2Rounding(
+        code,
+        word,
+        topAlignedSignificand: "quotient << " + FormatInvariant(word.WideSize - size + 2),
+        clampsToMinPos: true,
+        stickyCondition: "isInexact",
+        comment: new[]
+        {
+            "Lay out the unbounded encoding from the top bit and round it to nearest, ties to an even encoding: since",
+            "encodings are ordered like values, this is the section 4.1 comparison with the U1 boundary."
+        });
+    code.AppendLine();
+    code.AppendLine("            var resultBits = (" + underlyingStructName + ")magnitude;");
+    code.AppendLine("            return leftIsNegative != rightIsNegative ? GetTwosComplement(resultBits) : resultBits;");
+    code.Append("        }");
+    return code.ToString();
+}
+
+StringBuilder StartExponentialMember(string type, string storage, E2Word word, string method, string basis, int minimumScale)
+{
+    var code = new StringBuilder();
+    code.AppendLine("        /// <summary>Returns " + basis + " raised to the input, rounded once per Posit Standard (2022), sections 4.1 and 5.5.</summary>");
+    code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+    code.AppendLine("        public static " + type + " " + method + "(" + type + " number)");
+    code.AppendLine("        {");
+    code.AppendLine("            if (number.PositBits == NaRBitMask) return number;");
+    code.AppendLine("            if (number.PositBits == EmptyBitMask) return new " + type + "(FirstRegimeBitBitMask, fromBitMask: true);");
+    code.AppendLine();
+    code.AppendLine("            const ulong topBit = 1UL << 63;");
+    code.AppendLine("            var negative = (number.PositBits & SignBitMask) != EmptyBitMask;");
+    code.AppendLine("            ulong input = negative ? GetTwosComplement(number.PositBits) : number.PositBits;");
+    AppendE2OperandDecoding(code, word, "input");
+    code.AppendLine("            if (inputScale < " + FormatInvariant(minimumScale) + ") return new " + type + "(FirstRegimeBitBitMask, fromBitMask: true);");
+    code.AppendLine("            if (inputScale >= 7) return new " + type + "((" + storage + ")(negative ? 1 : SignBitMask - 1), fromBitMask: true);");
+    code.AppendLine();
+    return code;
+}
+
+string GenerateExp2Member(string type, string storage, int size)
+{
+    var word = new E2Word(size, 64);
+    var code = StartExponentialMember(type, storage, word, "Exp2", "2", -29);
+    code.AppendLine("            // All remaining inputs fit exactly with 49 fractional bits. Arithmetic shift gives floor even for x < 0.");
+    code.AppendLine("            var fixedPoint = (long)((inputSignificand << " + FormatInvariant(65 - size) + ") >> (14 - inputScale));");
+    code.AppendLine("            if (negative) fixedPoint = -fixedPoint;");
+    code.AppendLine("            var scale = (int)(fixedPoint >> 49);");
+    code.AppendLine("            var fraction = (ulong)fixedPoint << 15;");
+    code.AppendLine("            var power = PositHelper.Exp2Fraction(fraction);");
+    code.AppendLine();
+    AppendE2Rounding(code, word, "power", true, "fraction != 0", new[]
+    {
+        "The certified prefix covers every U1 bit. Nonintegral powers are strictly above it;",
+        "integer powers are exact and can tie where exponent bits are truncated."
+    });
+    code.AppendLine();
+    code.AppendLine("            return new " + type + "((" + storage + ")magnitude, fromBitMask: true);");
+    code.Append("        }");
+    return code.ToString();
+}
+
+string GenerateExp2Minus1Member(string type, string storage, int size)
+{
+    var word = new E2Word(size, 64);
+    var code = new StringBuilder();
+    code.AppendLine("        /// <summary>Returns 2 raised to the input minus one, rounded once per Posit Standard (2022), sections 4.1 and 5.5.</summary>");
+    code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+    code.AppendLine("        public static " + type + " Exp2Minus1(" + type + " number)");
+    code.AppendLine("        {");
+    code.AppendLine("            if ((number.PositBits & (SignBitMask - 1)) == 0) return number;");
+    code.AppendLine();
+    code.AppendLine("            const ulong topBit = 1UL << 63;");
+    code.AppendLine("            var negative = (number.PositBits & SignBitMask) != EmptyBitMask;");
+    code.AppendLine("            ulong input = negative ? GetTwosComplement(number.PositBits) : number.PositBits;");
+    AppendE2OperandDecoding(code, word, "input");
+    code.AppendLine("            if (inputScale >= 7)");
+    code.AppendLine("            {");
+    code.AppendLine("                return new " + type + "(negative ? GetTwosComplement(FirstRegimeBitBitMask) : (" + storage + ")(SignBitMask - 1), fromBitMask: true);");
+    code.AppendLine("            }");
+    code.AppendLine();
+    code.AppendLine("            // Split |x| into whole + fraction. Below one, retain the input scale outside the series.");
+    code.AppendLine("            var fraction = inputSignificand" + (size == 32 ? "" : " << " + FormatInvariant(32 - size)) + ";");
+    code.AppendLine("            var whole = 0;");
+    code.AppendLine("            var shift = -inputScale;");
+    code.AppendLine("            if (inputScale >= 0)");
+    code.AppendLine("            {");
+    code.AppendLine("                fraction <<= inputScale;");
+    code.AppendLine("                whole = (int)(fraction >> 30);");
+    code.AppendLine("                fraction &= (1UL << 30) - 1;");
+    code.AppendLine("                shift = 0;");
+    code.AppendLine("            }");
+    code.AppendLine();
+    code.AppendLine("            var delta = PositHelper.Exp2Minus1Fraction(fraction, shift > 63 ? 63 : shift, negative);");
+    code.AppendLine("            // At whole a >= 1, factor 2^a out for positive x only. The common term is 1 - 2^-a.");
+    code.AppendLine("            // Keep at least one unit of subtraction even beyond bit 63 to approach ties from below.");
+    code.AppendLine("            var scale = negative ? -shift : whole - shift;");
+    code.AppendLine("            var distance = whole > 63 ? 63 : whole;");
+    code.AppendLine("            var unit = 1UL << (63 - distance);");
+    code.AppendLine("            var result = (topBit - unit) + (negative ? delta >> distance : delta);");
+    code.AppendLine("            if (result < topBit)");
+    code.AppendLine("            {");
+    code.AppendLine("                result <<= 1;");
+    code.AppendLine("                scale--;");
+    code.AppendLine("            }");
+    code.AppendLine();
+    AppendE2Rounding(code, word, "result", true, "fraction != 0", new[]
+    {
+        "Nonintegral inputs cannot tie. Ticket 19 certifies the decision after subtraction."
+    });
+    code.AppendLine();
+    code.AppendLine("            var resultBits = (" + storage + ")magnitude;");
+    code.AppendLine("            return new " + type + "(negative ? GetTwosComplement(resultBits) : resultBits, fromBitMask: true);");
+    code.Append("        }");
+    return code.ToString();
+}
+
+string GenerateExpMember(string type, string storage, int size)
+{
+    var word = new E2Word(size, 64);
+    var code = StartExponentialMember(type, storage, word, "Exp", "e", -30);
+    code.AppendLine("            // Multiply the Q30 significand by floor(2^63 / ln(2)). Keep the full 95-bit product.");
+    code.AppendLine("            var m = inputSignificand" + (size == 32 ? "" : " << " + FormatInvariant(32 - size)) + ";");
+    code.AppendLine("            var low = m * (PositHelper.Log2E & uint.MaxValue);");
+    code.AppendLine("            var high = (m * (PositHelper.Log2E >> 32)) + (low >> 32);");
+    code.AppendLine("            var scale = 0;");
+    code.AppendLine("            ulong fraction;");
+    code.AppendLine("            // The binary point is 61 - inputScale bits from the bottom of high.");
+    code.AppendLine("            if (inputScale < -2)");
+    code.AppendLine("            {");
+    code.AppendLine("                fraction = high >> (-3 - inputScale);");
+    code.AppendLine("            }");
+    code.AppendLine("            else");
+    code.AppendLine("            {");
+    code.AppendLine("                scale = (int)(high >> (61 - inputScale));");
+    code.AppendLine("                fraction = (high << (3 + inputScale)) | ((low & uint.MaxValue) >> (29 - inputScale));");
+    code.AppendLine("            }");
+    code.AppendLine();
+    code.AppendLine("            if (negative)");
+    code.AppendLine("            {");
+    code.AppendLine("                scale = -1 - scale;");
+    code.AppendLine("                fraction = ~fraction;");
+    code.AppendLine("            }");
+    code.AppendLine();
+    code.AppendLine("            // Compensate the downward root/product truncations by 2^-58 relatively (ticket 20).");
+    code.AppendLine("            var power = PositHelper.Exp2Fraction(fraction);");
+    code.AppendLine("            power += power >> 58;");
+    code.AppendLine();
+    AppendE2Rounding(code, word, "power", true, "fraction != 0", new[]
+    {
+        "Nonzero dyadic inputs cannot tie. Ticket 20 certifies the decision including base conversion."
+    });
+    code.AppendLine();
+    code.AppendLine("            return new " + type + "((" + storage + ")magnitude, fromBitMask: true);");
+    code.Append("        }");
+    return code.ToString();
+}
+
+string GenerateExp10Member(string type, string storage, int size)
+{
+    var word = new E2Word(size, 64);
+    var code = new StringBuilder();
+    code.AppendLine("        /// <summary>Returns 10 raised to the input, rounded once per Posit Standard (2022), sections 4.1 and 5.5.</summary>");
+    code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+    code.AppendLine("        public static " + type + " Exp10(" + type + " number)");
+    code.AppendLine("        {");
+    code.AppendLine("            if (number.PositBits == NaRBitMask) return number;");
+    code.AppendLine("            if (number.PositBits == EmptyBitMask) return new " + type + "(FirstRegimeBitBitMask, fromBitMask: true);");
+    if (size == 32)
+    {
+        code.AppendLine();
+        code.AppendLine("            // Only these two powers straddle U1 after truncation. Ticket 22 resolves them with roots of 10.");
+        code.AppendLine("            if (number.PositBits == 0x2406E752U) return new " + type + "(0x41EEAC79U, fromBitMask: true);");
+        code.AppendLine("            if (number.PositBits == 0xFA026F66U) return new " + type + "(0x3FFF6D59U, fromBitMask: true);");
+    }
+    code.AppendLine();
+    code.AppendLine("            const ulong topBit = 1UL << 63;");
+    code.AppendLine("            var negative = (number.PositBits & SignBitMask) != EmptyBitMask;");
+    code.AppendLine("            ulong input = negative ? GetTwosComplement(number.PositBits) : number.PositBits;");
+    AppendE2OperandDecoding(code, word, "input");
+    code.AppendLine("            if (inputScale < -31) return new " + type + "(FirstRegimeBitBitMask, fromBitMask: true);");
+    code.AppendLine("            if (inputScale >= 6) return new " + type + "((" + storage + ")(negative ? 1 : SignBitMask - 1), fromBitMask: true);");
+    code.AppendLine();
+    code.AppendLine("            // Multiply the Q31 significand by Q62 log2(10), retaining Q61 before applying the input scale.");
+    code.AppendLine("            var m = inputSignificand << " + FormatInvariant(33 - size) + ";");
+    code.AppendLine("            var product = (m * (PositHelper.Log2Ten >> 32)) + ((m * (PositHelper.Log2Ten & uint.MaxValue)) >> 32);");
+    code.AppendLine("            if (inputScale < 0)");
+    code.AppendLine("            {");
+    code.AppendLine("                product >>= -inputScale;");
+    code.AppendLine("                inputScale = 0;");
+    code.AppendLine("            }");
+    code.AppendLine();
+    code.AppendLine("            var scale = (int)(product >> (61 - inputScale));");
+    code.AppendLine("            var fraction = product << (3 + inputScale);");
+    code.AppendLine("            if (negative)");
+    code.AppendLine("            {");
+    code.AppendLine("                // Complement both parts: negate with one extra 2^-64 of downward error, without a carry.");
+    code.AppendLine("                scale = ~scale;");
+    code.AppendLine("                fraction = ~fraction;");
+    code.AppendLine("            }");
+    code.AppendLine();
+    code.AppendLine("            var power = PositHelper.Exp2Fraction(fraction);");
+    code.AppendLine();
+    AppendE2Rounding(code, word, "power", true, "(power << (63 - regimeLength)) != 0", new[]
+    {
+        "Keep bits lost when shifting the fraction past the exponent and regime (ticket 22)."
+    });
+    code.AppendLine();
+    code.AppendLine("            return new " + type + "((" + storage + ")magnitude, fromBitMask: true);");
+    code.Append("        }");
+    return code.ToString();
+}
+
+string GenerateLog2Member(string type, string storage, int size)
+{
+    var word = new E2Word(size, 64);
+    var code = new StringBuilder();
+    code.AppendLine("        /// <summary>Returns the binary logarithm rounded once, or NaR for NaR and nonpositive inputs.</summary>");
+    code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+    code.AppendLine("        public static " + type + " Log2(" + type + " number)");
+    code.AppendLine("        {");
+    code.AppendLine("            ulong input = number.PositBits;");
+    code.AppendLine("            if (input == 0 || input >= SignBitMask) return new " + type + "(NaRBitMask, fromBitMask: true);");
+    code.AppendLine("            if (input == FirstRegimeBitBitMask) return new " + type + "(EmptyBitMask, fromBitMask: true);");
+    code.AppendLine();
+    code.AppendLine("            const ulong topBit = 1UL << 63;");
+    AppendE2OperandDecoding(code, word, "input");
+    code.AppendLine("            var fraction = PositHelper.Log2Fraction(inputSignificand << " + FormatInvariant(65 - size) + ");");
+    code.AppendLine("            var negative = inputScale < 0;");
+    code.AppendLine("            // Subtract before dropping low bits near one. Q57 holds both 120 and the finest U1.");
+    code.AppendLine("            var whole = negative ? -inputScale : inputScale;");
+    code.AppendLine("            if (negative && fraction != 0)");
+    code.AppendLine("            {");
+    code.AppendLine("                whole--;");
+    code.AppendLine("                fraction = topBit - fraction;");
+    code.AppendLine("            }");
+    code.AppendLine();
+    code.AppendLine("            var result = ((ulong)whole << 57) | (fraction >> 6);");
+    code.AppendLine("            var scale = 6;");
+    code.AppendLine("            while (result < topBit)");
+    code.AppendLine("            {");
+    code.AppendLine("                result <<= 1;");
+    code.AppendLine("                scale--;");
+    code.AppendLine("            }");
+    code.AppendLine();
+    AppendE2Rounding(code, word, "result", false, "fraction != 0", new[]
+    {
+        "Only powers of two have rational logarithms. Keep exact ties (posit8 exponents +/-18)."
+    });
+    code.AppendLine();
+    code.AppendLine("            var resultBits = (" + storage + ")magnitude;");
+    code.AppendLine("            return new " + type + "(negative ? GetTwosComplement(resultBits) : resultBits, fromBitMask: true);");
+    code.Append("        }");
+    return code.ToString();
+}
+
+string GenerateSqrtMember(string positStructName, string underlyingStructName, int size, bool isPartialImplementation, bool reciprocal = false)
+{
+    var word = new E2Word(size);
+    var partial = isPartialImplementation ? " partial" : string.Empty;
+    var method = reciprocal ? "RSqrt" : "Sqrt";
+    var code = new StringBuilder();
+
+    code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+    code.AppendLine("        public static" + partial + " " + positStructName + " " + method + "(" + positStructName + " number)");
+    code.AppendLine("        {");
+    if (reciprocal)
+    {
+        code.AppendLine("            if (number.PositBits == EmptyBitMask || (number.PositBits & SignBitMask) != EmptyBitMask)");
+        code.AppendLine("            {");
+        code.AppendLine("                return new " + positStructName + "(NaRBitMask, fromBitMask: true);");
+        code.AppendLine("            }");
+    }
+    else
+    {
+        code.AppendLine("            if ((number.PositBits & SignBitMask) != EmptyBitMask) return new " + positStructName + "(NaRBitMask, fromBitMask: true);");
+        code.AppendLine("            if (number.PositBits == EmptyBitMask) return number;");
+    }
+    code.AppendLine();
+    code.AppendLine("            const " + word.WideStructName + " topBit = " + word.One + " << " + FormatInvariant(word.WideSize - 1) + ";");
+    code.AppendLine("            " + word.WideStructName + " input = number.PositBits;");
+    AppendE2OperandDecoding(code, word, "input");
+    if (reciprocal)
+    {
+        code.AppendLine("            // Normalize 1/x as 2^(2 * scale) times numerator / inputSignificand in [1, 4).");
+        code.AppendLine("            var scale = -inputScale >> 1;");
+        code.AppendLine("            var numerator = " + word.One + " << (" + FormatInvariant(size - 2) + " + (inputScale & 1));");
+        code.AppendLine("            if (numerator < inputSignificand)");
+        code.AppendLine("            {");
+        code.AppendLine("                numerator <<= 2;");
+        code.AppendLine("                scale--;");
+        code.AppendLine("            }");
+        code.AppendLine();
+        code.AppendLine("            // Scale both the remainder and trial by the denominator. The first shift restores the full numerator.");
+        code.AppendLine("            var remainder = numerator >> 2;");
+        code.AppendLine("            " + word.WideStructName + " scaledRoot = 0;");
+    }
+    else
+    {
+        code.AppendLine("            // Absorb the odd scale bit into the significand, placing its binary point after the top pair.");
+        code.AppendLine("            var scale = inputScale >> 1;");
+        code.AppendLine("            var pairs = inputSignificand << (" + FormatInvariant(word.WideSize - size) + " + (inputScale & 1));");
+    }
+    code.AppendLine("            " + word.WideStructName + " root = 0;");
+    if (!reciprocal) code.AppendLine("            " + word.WideStructName + " remainder = 0;");
+    code.AppendLine("            for (var i = 0; i < " + FormatInvariant(size - 3) + "; i++)");
+    code.AppendLine("            {");
+    if (reciprocal)
+    {
+        code.AppendLine("                remainder <<= 2;");
+        code.AppendLine("                scaledRoot <<= 1;");
+    }
+    else
+    {
+        code.AppendLine("                // Each pair quadruples the prefix. After doubling its root, the next square costs 2 * root + 1.");
+        code.AppendLine("                remainder = (remainder << 2) | (pairs >> " + FormatInvariant(word.WideSize - 2) + ");");
+        code.AppendLine("                pairs <<= 2;");
+    }
+    code.AppendLine("                root <<= 1;");
+    code.AppendLine("                var trial = " + (reciprocal ? "(scaledRoot << 1) + inputSignificand" : "(root << 1) + 1") + ";");
+    code.AppendLine("                if (remainder >= trial)");
+    code.AppendLine("                {");
+    code.AppendLine("                    remainder -= trial;");
+    if (reciprocal) code.AppendLine("                    scaledRoot += inputSignificand;");
+    code.AppendLine("                    root++;");
+    code.AppendLine("                }");
+    code.AppendLine("            }");
+    code.AppendLine();
+    AppendE2Rounding(
+        code,
+        word,
+        topAlignedSignificand: "root << " + FormatInvariant(word.WideSize - size + 3),
+        clampsToMinPos: false,
+        stickyCondition: "remainder != 0",
+        comment: new[]
+        {
+            "The root includes the hidden bit, up to Size - 5 fraction bits and the U1 bit (section 4.1).",
+            reciprocal
+                ? "The exact scaled remainder retains every discarded bit of the reciprocal root."
+                : "All input bits were consumed, so a nonzero remainder puts the exact root above this prefix."
+        });
+    code.AppendLine();
+    code.AppendLine("            return new " + positStructName + "((" + underlyingStructName + ")magnitude, fromBitMask: true);");
+    code.Append("        }");
+    return code.ToString();
+}
+
+// Twice the posit size, at least 32 bits for arithmetic or 64 for integer and IEEE conversions.
+class E2Word
+{
+    public E2Word(int size, int minimumWidth = 32)
+    {
+        Size = size;
+        WideSize = Math.Max(size * 2, minimumWidth);
+        WideStructName = WideSize == 64 ? "ulong" : "uint";
+        One = WideSize == 64 ? "1UL" : "1U";
+    }
+
+    public int Size { get; private set; }
+    public string WideStructName { get; private set; }
+    public int WideSize { get; private set; }
+    public string One { get; private set; }
+}
+
+// Declares the topBit constant, the operand signs and the operand magnitudes in the wide word.
+void AppendE2OperandMagnitudes(StringBuilder code, E2Word word)
+{
+    code.AppendLine("            const " + word.WideStructName + " topBit = " + word.One + " << " + FormatInvariant(word.WideSize - 1) + ";");
+    code.AppendLine("            var leftIsNegative = (leftBits & SignBitMask) != EmptyBitMask;");
+    code.AppendLine("            var rightIsNegative = (rightBits & SignBitMask) != EmptyBitMask;");
+    code.AppendLine("            " + word.WideStructName + " left = leftIsNegative ? GetTwosComplement(leftBits) : leftBits;");
+    code.AppendLine("            " + word.WideStructName + " right = rightIsNegative ? GetTwosComplement(rightBits) : rightBits;");
+}
+
+// Declares each magnitude's scale and hidden-bit significand, e.g. leftScale and leftSignificand.
+void AppendE2OperandDecoding(StringBuilder code, E2Word word, string singleOperand = null, string indent = "            ")
+{
+    if (singleOperand == null)
+    {
+        code.AppendLine("            // Decode both magnitudes from their top-aligned regime; truncated exponent and fraction bits read as 0.");
+    }
+
+    foreach (var name in singleOperand == null ? new[] { "left", "right" } : new[] { singleOperand })
+    {
+        code.AppendLine(indent + "var " + name + "Aligned = " + name + " << " + FormatInvariant(word.WideSize - word.Size + 1) + ";");
+        code.AppendLine(indent + "var " + name + "RegimeIsPositive = " + name + "Aligned >= topBit;");
+        code.AppendLine(indent + "var " + name + "RunProbe = " + name + "RegimeIsPositive ? ~" + name + "Aligned : " + name + "Aligned;");
+        code.AppendLine(indent + "var " + name + "RunLength = 0;");
+        code.AppendLine(indent + "while (" + name + "RunProbe < topBit)");
+        code.AppendLine(indent + "{");
+        code.AppendLine(indent + "    " + name + "RunProbe <<= 1;");
+        code.AppendLine(indent + "    " + name + "RunLength++;");
+        code.AppendLine(indent + "}");
+        code.AppendLine();
+        code.AppendLine(indent + "var " + name + "Rest = " + name + "Aligned << (" + name + "RunLength + 1);");
+        code.AppendLine(indent + "var " + name + "Scale = ((" + name + "RegimeIsPositive ? " + name + "RunLength - 1 : -" + name + "RunLength) << 2) +");
+        code.AppendLine(indent + "    (int)(" + name + "Rest >> " + FormatInvariant(word.WideSize - 2) + ");");
+        code.AppendLine(indent + "var " + name + "Significand = (" + word.One + " << " + FormatInvariant(word.Size - 2) + ") | ((" + name + "Rest << 2) >> " +
+            FormatInvariant(word.WideSize - word.Size + 2) + ");");
+        code.AppendLine();
+    }
+}
+
+// Declares the result magnitude from the result scale and the exact significand, rounding once as the section 4.1 U1
+// rule requires. The kernel passes the significand with its hidden bit moved to the top bit, and whether scales below
+// minPos clamp to it. A stickyCondition (null if none) says the exact result lies above the passed significand, so a
+// result on the rounding boundary rounds up instead of tying to even.
+void AppendE2Rounding(
+    StringBuilder code,
+    E2Word word,
+    string topAlignedSignificand,
+    bool clampsToMinPos,
+    string stickyCondition,
+    string[] comment)
+{
+    var boundaryBit = word.One + " << " + FormatInvariant(word.WideSize - word.Size);
+    var lowerBitsAreSet = "(encoding & ((" + boundaryBit + ") - 1)) != 0";
+    code.AppendLine("            " + word.WideStructName + " magnitude;");
+    code.AppendLine("            if (scale >= " + FormatInvariant(4 * (word.Size - 2)) + ")");
+    code.AppendLine("            {");
+    code.AppendLine("                magnitude = SignBitMask - 1;");
+    code.AppendLine("            }");
+    if (clampsToMinPos)
+    {
+        code.AppendLine("            else if (scale < " + FormatInvariant(-4 * (word.Size - 2)) + ")");
+        code.AppendLine("            {");
+        code.AppendLine("                magnitude = 1;");
+        code.AppendLine("            }");
+    }
+
+    code.AppendLine("            else");
+    code.AppendLine("            {");
+    foreach (var line in comment)
+    {
+        code.AppendLine("                // " + line);
+    }
+
+    code.AppendLine("                var regimeK = scale >> 2;");
+    code.AppendLine("                var regime = regimeK >= 0 ? ~(" + word.WideStructName + ".MaxValue >> (regimeK + 1)) : topBit >> -regimeK;");
+    code.AppendLine("                var regimeLength = regimeK >= 0 ? regimeK + 2 : 1 - regimeK;");
+    code.AppendLine("                var exponentAndFraction = ((" + word.WideStructName + ")(scale & 3) << " + FormatInvariant(word.WideSize - 2) + ") |");
+    code.AppendLine("                    (((" + topAlignedSignificand + ") & (topBit - 1)) >> 1);");
+    code.AppendLine("                var encoding = regime | (exponentAndFraction >> regimeLength);");
+    code.AppendLine("                magnitude = encoding >> " + FormatInvariant(word.WideSize - word.Size + 1) + ";");
+    code.AppendLine("                if ((encoding & (" + boundaryBit + ")) != 0 &&");
+    if (stickyCondition == null)
+    {
+        code.AppendLine("                    (" + lowerBitsAreSet + " || (magnitude & 1) != 0))");
+    }
+    else
+    {
+        code.AppendLine("                    (" + stickyCondition + " || " + lowerBitsAreSet + " ||");
+        code.AppendLine("                    (magnitude & 1) != 0))");
+    }
+
+    code.AppendLine("                {");
+    code.AppendLine("                    magnitude++;");
+    code.AppendLine("                }");
+    code.AppendLine("            }");
+}
+
+string FormatInvariant(int value)
+{
+    return value.ToString(CultureInfo.InvariantCulture);
+}
+#>

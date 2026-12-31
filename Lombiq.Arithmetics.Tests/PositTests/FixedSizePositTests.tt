@@ -1,0 +1,552 @@
+<#@ template  debug="true" hostSpecific="true" #>
+<#@ output extension=".cs" #>
+<#@ include file="../../CodeGeneration/TemplateFileManager.ttinclude" #>
+<#@ import namespace="System.Globalization" #>
+
+<#
+
+var manager = new TemplateFileManager(GenerationEnvironment, Host.TemplateFile);
+
+#>
+
+<#
+    var positSizes = new byte[] {8,16,32,64};
+    var underLyingStructureName= new string[] {"byte", "ushort","uint","ulong","BitMask"};
+
+for (var i = 0; i<3; i++){
+    for(var MaximumExponentSize = 0; MaximumExponentSize <=4; MaximumExponentSize++)
+    {
+        // The decimal point is shifted by this many places each time a new regime bit is added.
+        var regimeBitRepresentedValue = 1 << MaximumExponentSize;
+        var structName = "Posit"+positSizes[i]+"E"+MaximumExponentSize;
+        var maxValue = Math.Pow((1 << regimeBitRepresentedValue),positSizes[i]-2);
+        // This is the biggest representable integer such that all smaller positive integers can also be exactly represented
+        // by the given environment.
+        long pIntMax = 0;
+        double maxScaleFactor;
+        // The number of meaningful regime bits is the maximum number of regime bits minus the closing regime bit and the sign bit and the exponent bits.
+        var maxNumberOfMeaningfulRegimeBits = positSizes[i]-2-MaximumExponentSize;
+
+        // We add more and more fraction bits until we find the maximum amount that is still shiftable to the left by the remaining exponent and regime bits so that we get an integer.
+        // (i.e. the last binary digit of the fraction gets shifted left to the "ones" place)
+        for ( int n = maxNumberOfMeaningfulRegimeBits; n>=0 ;n--)
+        {
+            maxScaleFactor = Math.Pow(1 << regimeBitRepresentedValue, maxNumberOfMeaningfulRegimeBits - n) + regimeBitRepresentedValue - 1;
+            pIntMax =(long)1 << n;
+            if (maxScaleFactor >= pIntMax) break;            
+        }
+        manager.StartNewFile(structName + "Tests.cs");
+#>
+using Xunit;
+
+using Assert = Lombiq.Arithmetics.Tests.CompatibilityAssert;
+
+namespace Lombiq.Arithmetics.Tests
+{
+    public class <#= structName#>Tests
+    {
+        [Fact]
+        public void ComparisonsUseSignedEncodingOrder()
+        {
+            <#= underLyingStructureName[i] #>[] bits =
+            [
+                0, 1, <#= structName #>.MaxValueBitMask, <#= structName #>.NaRBitMask,
+                <#= structName #>.NaRBitMask + 1, <#= underLyingStructureName[i] #>.MaxValue,
+            ];
+            foreach (var leftBits in bits)
+            {
+                foreach (var rightBits in bits)
+                {
+                    var left = new <#= structName #>(leftBits, fromBitMask: true);
+                    var right = new <#= structName #>(rightBits, fromBitMask: true);
+                    var expected = System.Math.Sign(unchecked((<#= i == 0 ? "sbyte" : i == 1 ? "short" : "int" #>)leftBits)
+                        .CompareTo(unchecked((<#= i == 0 ? "sbyte" : i == 1 ? "short" : "int" #>)rightBits)));
+                    Xunit.Assert.Equal(expected, left.CompareTo(right));
+                    Xunit.Assert.Equal(
+                        PositEncodingTests.ComparisonFlags(expected == 0, expected != 0, expected > 0, expected >= 0, expected < 0, expected <= 0),
+                        PositEncodingTests.ComparisonFlags(left == right, left != right, left > right, left >= right, left < right, left <= right));
+                }
+            }
+        }
+
+<# if (MaximumExponentSize == 2) { #>
+<# if (positSizes[i] == 8) { #>
+        [Fact]
+        public void Exp2MatchesCertifiedReferenceForEveryInput()
+        {
+            for (uint bits = 0; bits <= byte.MaxValue; bits++)
+            {
+                var input = new Posit8E2((byte)bits, fromBitMask: true);
+                var expected = PositExp2Reference.Exp2(bits);
+                var actual = Posit8E2.Exp2(input).PositBits;
+                Xunit.Assert.True(expected == actual, $"Exp2(0x{bits:X2}): expected 0x{expected:X2}, got 0x{actual:X2}.");
+            }
+        }
+
+        [Theory]
+        [InlineData(0x80U, 0x80U)] // NaR
+        [InlineData(0x00U, 0x40U)] // 2^0 = 1
+        [InlineData(0x38U, 0x43U)] // 21/16 < sqrt(2) < 23/16
+        [InlineData(0xC8U, 0x3BU)] // 21/32 < 1/sqrt(2) < 23/32
+        [InlineData(0x61U, 0x7EU)] // 2^20
+        [InlineData(0x62U, 0x7FU)] // 2^24 = maxPos
+        [InlineData(0x63U, 0x7FU)] // 2^28
+        [InlineData(0x9FU, 0x02U)] // 2^-20
+        [InlineData(0x9EU, 0x01U)] // 2^-24 = minPos
+        [InlineData(0x9DU, 0x01U)] // 2^-28
+        public void Exp2ReferenceMatchesHandDerivedValues(uint bits, uint expected) =>
+            Xunit.Assert.Equal(expected, PositExp2Reference.Exp2(bits));
+
+<# } #>
+        [Fact]
+        public void EncodingAndComparisonsMatchStandard() =>
+            PositEncodingTests.VerifySurface(
+                <#= positSizes[i] #>,
+                bits => new <#= structName #>((<#= underLyingStructureName[i] #>)bits, fromBitMask: true),
+                posit => posit.PositBits,
+                posit => posit.IsNaR(),
+                posit => posit.IsNaN(),
+                posit => posit.IsNegative(),
+                (left, right) => PositEncodingTests.ComparisonFlags(left == right, left != right, left > right, left >= right, left < right, left <= right));
+
+        [Fact]
+        public void StandardPrecisionConversionsMatchExactRationalReference() =>
+            PositPrecisionConversionTests.VerifyConversionsFrom(<#= positSizes[i] #>);
+
+        [Fact]
+        public void UnaryOperationsMatchExactReference() =>
+            PositUnaryTests.Verify(<#= positSizes[i] #>, bits =>
+            {
+                var input = new <#= structName #>((<#= underLyingStructureName[i] #>)bits, fromBitMask: true);
+                Xunit.Assert.Equal(<#= structName #>.Negate(input), -input);
+                return
+                [
+                    <#= structName #>.Negate(input).PositBits, <#= structName #>.Abs(input).PositBits, <#= structName #>.Sign(input).PositBits,
+                    <#= structName #>.NearestInt(input).PositBits, <#= structName #>.Ceiling(input).PositBits, <#= structName #>.Floor(input).PositBits,
+                    <#= structName #>.Next(input).PositBits, <#= structName #>.Prior(input).PositBits,
+                ];
+            });
+
+        [Fact]
+        public void AdditionAndSubtractionMatchExactReference() =>
+            PositAdditionTests.Verify(
+                <#= positSizes[i] #>,
+                (left, right) => (new <#= structName #>((<#= underLyingStructureName[i] #>)left, fromBitMask: true) +
+                    new <#= structName #>((<#= underLyingStructureName[i] #>)right, fromBitMask: true)).PositBits,
+                (left, right) => (new <#= structName #>((<#= underLyingStructureName[i] #>)left, fromBitMask: true) -
+                    new <#= structName #>((<#= underLyingStructureName[i] #>)right, fromBitMask: true)).PositBits);
+
+        [Fact]
+        public void AdditionExpressionsRoundInSourceOrder() =>
+            PositAdditionTests.VerifyExpressions(
+                <#= positSizes[i] #>,
+                (aBits, bBits, cBits) =>
+                {
+                    var a = new <#= structName #>((<#= underLyingStructureName[i] #>)aBits, fromBitMask: true);
+                    var b = new <#= structName #>((<#= underLyingStructureName[i] #>)bBits, fromBitMask: true);
+                    var c = new <#= structName #>((<#= underLyingStructureName[i] #>)cBits, fromBitMask: true);
+                    return [((a + b) - c).PositBits, (a + (b - c)).PositBits, ((a - c) + b).PositBits];
+                },
+                (a, b, c) => <#= structName #>.FusedSum(
+                [
+                    new <#= structName #>((<#= underLyingStructureName[i] #>)a, fromBitMask: true),
+                    new <#= structName #>((<#= underLyingStructureName[i] #>)b, fromBitMask: true),
+                    -new <#= structName #>((<#= underLyingStructureName[i] #>)c, fromBitMask: true),
+                ]).PositBits);
+
+<# foreach (var type in positSizes[i] == 32 ? new[] { structName, "Posit32" } : new[] { structName }) { #>
+        [Fact]
+        public void <#= type #>ProductsAndFusionMatchExactIntegers()
+        {
+            const int size = <#= positSizes[i] #>;
+            foreach (var (raw, first, second, third, fourth) in PositQuireReference.FusedInputs(size))
+            {
+                var expected = PositQuireReference.FusedResults(size, raw, first, second, third, fourth);
+                var limbs = PositQuireReference.Segments(raw, size);
+                var q = new Quire(limbs);
+                var a = new <#= type #>((<#= underLyingStructureName[i] #>)first, fromBitMask: true);
+                var b = new <#= type #>((<#= underLyingStructureName[i] #>)second, fromBitMask: true);
+                var c = new <#= type #>((<#= underLyingStructureName[i] #>)third, fromBitMask: true);
+                var d = new <#= type #>((<#= underLyingStructureName[i] #>)fourth, fromBitMask: true);
+                Check(expected.Product, <#= type #>.MultiplyIntoQuire(a, b));
+                Check(expected.Add, <#= type #>.QuireMultiplyAdd(q, a, b));
+                Check(expected.Subtract, <#= type #>.QuireMultiplySubtract(q, a, b));
+                Check(expected.Sum, <#= type #>.FusedSum([a, c], q));
+                Xunit.Assert.True(System.MemoryExtensions.SequenceEqual<ulong>(limbs, q.Segments));
+                Xunit.Assert.Equal(expected.Rounded[0], <#= type #>.FusedSum([a, c]).PositBits);
+                Xunit.Assert.Equal(expected.Rounded[1], <#= type #>.FusedDotProduct([a, c], [b, d]).PositBits);
+                Xunit.Assert.Equal(expected.Rounded[2], <#= type #>.FusedMultiplyAdd(a, b, c).PositBits);
+                Xunit.Assert.Equal(expected.Rounded[3], <#= type #>.FusedAddMultiply(a, b, c).PositBits);
+                Xunit.Assert.Equal(expected.Rounded[4], <#= type #>.FusedMultiplyMultiplySubtract(a, b, c, d).PositBits);
+
+                void Check(System.Numerics.BigInteger value, Quire result)
+                {
+                    Xunit.Assert.Equal(16 * size, result.Size);
+                    Xunit.Assert.NotSame(q.Segments, result.Segments);
+                    Xunit.Assert.True(System.MemoryExtensions.SequenceEqual<ulong>(PositQuireReference.Segments(value, size), result.Segments));
+                }
+            }
+        }
+
+        [Fact]
+        public void <#= type #>ReductionsPreserveResidualsAcrossChunks()
+        {
+            var min = new <#= type #>(1, fromBitMask: true);
+            var max = new <#= type #>((<#= underLyingStructureName[i] #>)(<#= type #>.NaRBitMask - 1), fromBitMask: true);
+            var q = (Quire)max;
+            var partial = <#= type #>.FusedSum([min], q);
+            var empty = <#= type #>.FusedSum([], partial);
+            Xunit.Assert.NotSame(partial.Segments, empty.Segments);
+            Xunit.Assert.Equal(min, new <#= type #>(<#= type #>.FusedSum([-max], empty)));
+            Xunit.Assert.Equal(min, <#= type #>.FusedSum([max, -max, min]));
+            Xunit.Assert.Equal(min, <#= type #>.FusedDotProduct([max, min, -max], [max, min, max]));
+            Xunit.Assert.Equal(min, <#= type #>.FusedDotProduct([-max, max, min], [max, max, min]));
+            var product = <#= type #>.MultiplyIntoQuire(max, max);
+            var stream = <#= type #>.QuireMultiplyAdd(product, min, min);
+            var residual = <#= type #>.QuireMultiplySubtract(stream, max, max);
+            Xunit.Assert.Equal(PositQuireReference.Segments(1, <#= positSizes[i] #>), residual.Segments);
+            var last = new Quire(PositQuireReference.Segments(-PositQuireReference.NaR(<#= positSizes[i] #>) - 1, <#= positSizes[i] #>));
+            var overflow = <#= type #>.QuireMultiplyAdd(last, min, min);
+            Xunit.Assert.True(new <#= type #>(<#= type #>.QuireMultiplySubtract(overflow, min, min)).IsNaR());
+            Xunit.Assert.Equal(default, <#= type #>.FusedSum([]));
+            Xunit.Assert.Equal(default, <#= type #>.FusedDotProduct([], []));
+            Xunit.Assert.True(<#= type #>.FusedDotProduct([min], []).IsNaR());
+            Xunit.Assert.True(<#= type #>.FusedDotProduct([], [min]).IsNaR());
+            var wrong = new Quire(64);
+            Xunit.Assert.Throws<System.ArgumentException>(() => <#= type #>.FusedSum([], wrong));
+            Xunit.Assert.Throws<System.ArgumentException>(() => <#= type #>.QuireMultiplyAdd(wrong, min, max));
+            Xunit.Assert.Throws<System.ArgumentException>(() => <#= type #>.QuireMultiplySubtract(wrong, min, max));
+        }
+
+        [Fact]
+        public void <#= type #>FusionAvoidsIntermediateClamps()
+        {
+            var min = new <#= type #>(1, fromBitMask: true);
+            var max = new <#= type #>((<#= underLyingStructureName[i] #>)(<#= type #>.NaRBitMask - 1), fromBitMask: true);
+            var one = new <#= type #>(1);
+            Xunit.Assert.Equal(default, (max * max) - max);
+            Xunit.Assert.Equal(max, <#= type #>.FusedMultiplyAdd(max, max, -max));
+            Xunit.Assert.Equal(max, <#= type #>.FusedMultiplyMultiplySubtract(max, max, max, one));
+            Xunit.Assert.Equal(one, (max + max) * min);
+            Xunit.Assert.Equal(new <#= type #>(2), <#= type #>.FusedAddMultiply(max, max, min));
+        }
+
+<# } #>
+<# } #>
+        [Fact]
+        public void UnaryOperationsPreserveParameterizedFormats()
+        {
+            var zero = new <#= structName #>(0, fromBitMask: true);
+            var one = new <#= structName #>(<#= structName #>.FirstRegimeBitBitMask, fromBitMask: true);
+            var nar = new <#= structName #>(<#= structName #>.NaRBitMask, fromBitMask: true);
+            var maximum = new <#= structName #>(<#= structName #>.MaxValueBitMask, fromBitMask: true);
+            var half = new <#= structName #>((<#= underLyingStructureName[i] #>)(<#= structName #>.FirstRegimeBitBitMask -
+                (1 << (<#= positSizes[i] #> - 3 - <#= MaximumExponentSize #>))), fromBitMask: true);
+            Xunit.Assert.Equal(zero, <#= structName #>.NearestInt(half));
+            Xunit.Assert.Equal(zero, <#= structName #>.NearestInt(-half));
+            Xunit.Assert.Equal(one, <#= structName #>.Ceiling(half));
+            Xunit.Assert.Equal(-one, <#= structName #>.Floor(-half));
+            Xunit.Assert.Equal(maximum, <#= structName #>.Floor(maximum));
+            Xunit.Assert.Equal(maximum, <#= structName #>.Ceiling(maximum));
+            Xunit.Assert.Equal(maximum, <#= structName #>.NearestInt(maximum));
+            Xunit.Assert.Equal(one, <#= structName #>.Sign(maximum));
+            Xunit.Assert.Equal(-one, <#= structName #>.Sign(-maximum));
+            Xunit.Assert.Equal(nar, <#= structName #>.Sign(nar));
+            Xunit.Assert.Equal(nar, <#= structName #>.Next(maximum));
+            Xunit.Assert.Equal(maximum, <#= structName #>.Prior(nar));
+            Xunit.Assert.Equal(nar, <#= structName #>.Negate(nar));
+            Xunit.Assert.Equal(maximum, <#= structName #>.Abs(-maximum));
+        }
+
+<# if (MaximumExponentSize == 2) { #>
+        [Fact]
+        public void IeeeConversionsMatchExactValues() =>
+            PositIeeeTests.Verify(
+                <#= positSizes[i] #>,
+                (h, s, d) => (new <#= structName #>(h).PositBits, new <#= structName #>(s).PositBits, new <#= structName #>(d).PositBits),
+                bits => new <#= structName #>((<#= underLyingStructureName[i] #>)bits, fromBitMask: true),
+                value => ((System.Half)value, (float)value, (double)value));
+
+        [Fact]
+        public void IntegerConversionsMatchExactValues() =>
+            PositIntegerTests.Verify(<#= positSizes[i] #>, bits =>
+            [
+                new <#= structName #>((sbyte)bits).PositBits, new <#= structName #>((byte)bits).PositBits,
+                new <#= structName #>((short)bits).PositBits, new <#= structName #>((ushort)bits).PositBits,
+                new <#= structName #>((int)bits).PositBits, new <#= structName #>((uint)bits).PositBits,
+                new <#= structName #>((long)bits).PositBits, new <#= structName #>((ulong)bits).PositBits,
+                new <#= structName #>((System.Int128)bits).PositBits, new <#= structName #>(bits).PositBits,
+                new <#= structName #>((nint)bits).PositBits, new <#= structName #>((nuint)bits).PositBits,
+            ], bits => new <#= structName #>((<#= underLyingStructureName[i] #>)bits, fromBitMask: true),
+            value => ((System.Int128)value, (System.UInt128)value, (nint)value, (nuint)value));
+
+<# } #>
+        [Fact]
+        public void <#= structName#>_IntConversionIsCorrect()
+        {
+            Assert.AreEqual(new <#= structName#>(0).PositBits, 0);
+            Assert.AreEqual((int)new <#= structName#>(1), 1);
+            Assert.AreEqual((int)new <#= structName#>(-1), -1);
+            Assert.AreEqual((int)new <#= structName#>(3), 3);
+            Assert.AreEqual((int)new <#= structName#>(-3), -3);
+            Assert.AreEqual((int)new <#= structName#>(8), 8);
+            Assert.AreEqual((int)new <#= structName#>(-16), -16);
+            Assert.AreEqual((int)new <#= structName#>(1024), <#= FormatNumber(1024 > maxValue ? maxValue : 1024) #>);
+            <# if (maxValue < ulong.MaxValue)
+               {#>
+            Assert.AreEqual((ulong)new <#= structName#>((ulong)<#= FormatNumber(maxValue - 1) #>), <#= (ulong)maxValue#>U);
+            <# } #>
+
+            Assert.AreEqual((int)new <#= structName#>(-1024), <#= FormatNumber(-1024 < -maxValue ? -maxValue : -1024) #>);
+
+<# if (MaximumExponentSize == 2) { #>
+            Assert.AreEqual(new <#= structName#>(int.MinValue).PositBits, <#= structName#>.NaRBitMask);
+<# } #>
+            <# if(i>0){ #>Assert.AreEqual((int)new <#= structName#>(int.MaxValue), <#= MaximumExponentSize == 2 ? "int.MinValue" : FormatNumber(int.MaxValue > maxValue ? maxValue : int.MaxValue) #>);
+            Assert.AreEqual((int)new <#= structName#>(int.MinValue), <#= FormatNumber(int.MinValue < -maxValue ? -maxValue : int.MinValue) #>);
+            Assert.AreEqual((int)new <#= structName#>(100), 100);<# } #>						
+        }
+
+        [Fact]
+        public void <#= structName#>_FloatConversionIsCorrect()
+        {
+            Xunit.Assert.True(new <#= structName #>(float.NegativeInfinity).IsNaR());
+            Xunit.Assert.True(new <#= structName #>(-0.0F).IsZero());
+            Assert.AreEqual(new <#= structName#>((float)0.0).PositBits, 0);
+            
+            Assert.AreEqual((float)new <#= structName#>((float)1.0), 1);
+            Assert.AreEqual((float)new <#= structName#>((float)2.0), 2);
+            Assert.AreEqual((float)new <#= structName#>((float)0.5), 0.5);
+            Assert.AreEqual((float)new <#= structName#>((float)0.0625), 0.0625);
+
+            Assert.AreEqual((float)new <#= structName#>((float)0.09375), 0.09375);
+            Assert.AreEqual((float)new <#= structName#>((float)1.5), 1.5);
+            Assert.AreEqual((float)new <#= structName#>((float)-0.09375),- 0.09375);
+            Assert.AreEqual((float)new <#= structName#>((float)-1.5), -1.5);
+            Assert.AreEqual((float)new <#= structName#>((float)6), 6);
+            Assert.AreEqual((float)new <#= structName#>((float)-6), -6);
+            <# if (maxValue > float.MaxValue)
+               {#>Assert.AreEqual((float)new <#= structName#>((float) <#= FormatNumber(maxValue) #>),float.NaN);
+            Assert.AreEqual((float)new <#= structName#>((float) <#= FormatNumber(-maxValue) #>),float.NaN);
+               <# }else {#>Assert.AreEqual((float)new <#= structName#>((float) <#= FormatNumber(maxValue) #>),(float)<#= FormatNumber(maxValue) #>);
+            Assert.AreEqual((float)new <#= structName#>((float) <#= FormatNumber(-maxValue) #>),(float)<#= FormatNumber(-maxValue) #>);<# }#>			
+            }
+
+        [Fact]
+        public void <#= structName#>_DoubleConversionIsCorrect()
+        {
+            Xunit.Assert.True(new <#= structName #>(double.NaN).IsNaR());
+            Xunit.Assert.True(new <#= structName #>(-0.0).IsZero());
+            Assert.AreEqual((double)new <#= structName#>(0.0).PositBits, 0);
+            
+            Assert.AreEqual(new <#= structName#>(double.Epsilon), new <#= structName#>(<#= structName#>.MinPositiveValueBitMask, true));
+
+            Assert.AreEqual((double)new <#= structName#>(1.0), 1.0);
+            Assert.AreEqual((double)new <#= structName#>(2.0), 2);
+            Assert.AreEqual((double)new <#= structName#>(0.5), 0.5);
+            Assert.AreEqual((double)new <#= structName#>(0.0625), 0.0625);
+
+            Assert.AreEqual((double)new <#= structName#>(0.09375), 0.09375);
+            Assert.AreEqual((double)new <#= structName#>(1.5), 1.5);
+            Assert.AreEqual((double)new <#= structName#>(-0.09375),-0.09375);
+            Assert.AreEqual((double)new <#= structName#>(-1.5), -1.5);
+            Assert.AreEqual((double)new <#= structName#>(6), 6);
+            Assert.AreEqual((double)new <#= structName#>(-6), -6);
+            <# if (maxValue > double.MaxValue)
+               {#>Assert.AreEqual((double)new <#= structName#>( <#= FormatNumber(maxValue) #>),double.NaN);
+            Assert.AreEqual((double)new <#= structName#>( <#= FormatNumber(-maxValue) #>),double.NaN);
+               <# }else {#>Assert.AreEqual((float)(double)new <#= structName#>( <#= FormatNumber(maxValue) #>),(float)<#= FormatNumber(maxValue) #>);
+            Assert.AreEqual((float)(double)new <#= structName#>( <#= FormatNumber(-maxValue) #>),(float)<#= FormatNumber(-maxValue) #>);<# }#>			
+        }
+        
+        [Fact]
+        public void <#= structName#>_AdditionIsCorrectForPositives()
+        {
+            var posit1 = new <#= structName#>(1);
+
+            for (var i = 1; i < <#= pIntMax > 1000 ? 1000 : pIntMax #>; i++)
+            {
+                posit1 += 1;
+            }
+            Assert.AreEqual(((uint)posit1), (uint)new <#= structName#>(<#= pIntMax > 1000 ? 1000 : pIntMax #>));
+        }
+
+        [Fact]
+        public void <#= structName#>_AdditionIsCorrectForNegatives()
+        {
+            var posit1 = new <#= structName#>(<#= pIntMax > 1000 ? -500 : -pIntMax/2 #>);
+
+            for (var i = 1; i < <#=pIntMax > 1000 ? 1000 : pIntMax #>; i++)
+            {
+                posit1 += 1;
+            }
+            Assert.AreEqual(((uint)posit1), (uint)new <#= structName#>(<#= pIntMax > 1000 ? 499 : pIntMax/2-1 #>));
+        }
+
+        [Fact]
+        public void <#= structName#>_AdditionIsCorrectForReals()
+        {
+            var posit1 = new <#= structName#>(0.015625);
+            var posit2 = posit1 + posit1;
+            Assert.AreEqual(posit2, new <#= structName#>(0.03125));
+            Assert.AreEqual((posit1-posit2), new <#= structName#>(-0.015625));
+            Assert.AreEqual((new <#= structName#>(1) - new <#= structName#>(0.1)), new <#= structName#>(0.9));
+            
+            <# if (i>=1)
+               {#>Assert.AreEqual((new <#= structName#>(10.015625) - new <#= structName#>(0.015625)), new <#= structName#>(10));
+            Assert.AreEqual((new <#= structName#>(127.5) + new <#= structName#>(127.5)), new <#= structName#>(255));
+            Assert.AreEqual((new <#= structName#>(-16.625) + new <#= structName#>(21.875)), new <#= structName#>(-16.625 + 21.875));
+            <# }#><# if (i>=2)
+               {#>Assert.AreEqual((new <#= structName#>(0.00001) + new <#= structName#>(100)), new <#= structName#>(100.00001));<# }#>  					
+        }	
+
+        [Fact]
+        public void <#= structName#>_MultiplicationIsCorrect()
+        {
+             var posit1 = new <#= structName#>(1);
+             Assert.AreEqual((posit1 * new <#= structName#>(0.015625)), new <#= structName#>(0.015625));
+             Assert.AreEqual((posit1 * new <#= structName#>(256)), new <#= structName#>(256));
+             Assert.AreEqual((-posit1 * new <#= structName#>(3)), new <#= structName#>(-3));
+             Assert.AreEqual((new <#= structName#>(2) * new <#= structName#>(0.015625)), new <#= structName#>(0.03125));
+             Assert.AreEqual((new <#= structName#>(4) * new <#= structName#>(16)), new <#= structName#>(64));
+             Assert.AreEqual((new <#= structName#>(-3) * new <#= structName#>(-4)), new <#= structName#>(12));
+            
+        <# if (i>=1){#>	 Assert.AreEqual((new <#= structName#>(127.5) * new <#= structName#>(2)), new <#= structName#>(255));
+             Assert.AreEqual((new <#= structName#>(-16.625) * new <#= structName#>(-4)), new <#= structName#>(66.5));<# }#>
+        <# if (i>=2)
+          {#>Assert.AreEqual((new <#= structName#>(100) * new <#= structName#>(0.9)), new <#= structName#>(90));
+             Assert.AreEqual((new <#= structName#>(-0.95) * new <#= structName#>(-10000)), new <#= structName#>(9500));
+             Assert.AreEqual((new <#= structName#>(-0.995) * new <#= structName#>(100000)), new <#= structName#>(-99500));<# }#>  					
+        }	
+
+        [Fact]
+        public void <#= structName#>_DivisionIsCorrect()
+        {
+             var posit1 = new <#= structName#>(1);
+             Assert.AreEqual((posit1 / new <#= structName#>(0)), new <#= structName#>(<#= structName#>.NaNBitMask, true));
+             Assert.AreEqual((new <#= structName#>(0.015625) / posit1), new <#= structName#>(0.015625));
+             Assert.AreEqual((new <#= structName#>(256) / posit1), new <#= structName#>(256));
+             Assert.AreEqual((new <#= structName#>(3) / -posit1), new <#= structName#>(-3));
+             Assert.AreEqual((new <#= structName#>(0.03125) / new <#= structName#>(2)), new <#= structName#>(0.015625));
+             Assert.AreEqual((new <#= structName#>(64) / new <#= structName#>(16)), new <#= structName#>(4));
+             Assert.AreEqual((new <#= structName#>(12) / new <#= structName#>(-4)), new <#= structName#>(-3));
+            
+             <# if (i>=1)
+               {#>Assert.AreEqual((new <#= structName#>(252) / new <#= structName#>(2)), new <#= structName#>(126));
+             Assert.AreEqual((new <#= structName#>(66.5) / new <#= structName#>(-4)), new <#= structName#>(-16.625));
+            <# }#> <# if (i>=2)
+               {#>Assert.AreEqual((new <#= structName#>(90) / new <#= structName#>(0.9)), new <#= structName#>(100));
+             Assert.AreEqual((new <#= structName#>(9200)  / new <#= structName#>(-10000)), new <#= structName#>(-0.92));
+             Assert.AreEqual((new <#= structName#>(-80800) / new <#= structName#>(1000)), new <#= structName#>(-80.80));<# }#>  
+         }	
+
+        [Fact]
+        public void <#= structName#>_SqrtIsCorrect()
+        {
+             var posit1 = new <#= structName#>(1);
+             Assert.AreEqual(<#= structName#>.Sqrt(posit1), posit1);
+             Assert.AreEqual(<#= structName#>.Sqrt(-posit1), new <#= structName#>(<#= structName#>.NaNBitMask, true));
+     
+             Assert.AreEqual((<#= structName#>.Sqrt(new <#= structName#>(4))), new <#= structName#>(2));
+             Assert.AreEqual((<#= structName#>.Sqrt(new <#= structName#>(64))), new <#= structName#>(8));
+             Assert.AreEqual((<#= structName#>.Sqrt(new <#= structName#>(0.25))), new <#= structName#>(0.5));
+             
+             <# if (i>=1)
+               {#>Assert.AreEqual((<#= structName#>.Sqrt(new <#= structName#>(100))), new <#= structName#>(10));
+             Assert.AreEqual((<#= structName#>.Sqrt(new <#= structName#>(144))), new <#= structName#>(12));
+             Assert.AreEqual((<#= structName#>.Sqrt(new <#= structName#>(896))), new <#= structName#>(29.9332590942));
+            <# }#>
+             
+             <# if (i>=2)
+               {#>Assert.AreEqual((<#= structName#>.Sqrt(new <#= structName#>(10000))), new <#= structName#>(100));			
+             Assert.AreEqual((<#= structName#>.Sqrt(new <#= structName#>(999936))), new <#= structName#>(999.967999));
+             <# if (MaximumExponentSize>3)	
+                    {#>Assert.AreEqual((<#= structName#>.Sqrt(new <#= structName#>(308641358025))), new <#= structName#>(555555));<# }#><# }#>
+        }
+        
+        [Fact]
+        public void <#= structName#>_FusedSumIsCorrect()
+        {
+            //System.Console.WriteLine("<#= structName#> " +  <#= structName#>.QuireSize + " fs: "+  <#= structName#>.QuireFractionSize);
+            var positArray = new <#= structName#>[257];
+            positArray[0] = new <#= structName#>(-64);
+            for(var i=1; i <= 256; i++) positArray[i] = new <#= structName#>(0.5);          
+            
+            Assert.AreEqual(<#= structName#>.FusedSum(positArray).PositBits, new <#= structName#>(64).PositBits);
+
+            positArray[2] = new <#= structName#>(<#= structName#>.NaNBitMask, true);
+            Assert.AreEqual(<#= structName#>.FusedSum(positArray).PositBits, positArray[2].PositBits);
+
+            var positArray2 = new <#= structName#>[1281];
+            positArray2[0] = new <#= structName#>(0);
+            for(var i=1; i <= 1280; i++) positArray2[i] = new <#= structName#>(0.1);
+            Assert.AreEqual(<#= structName#>.FusedSum(positArray2).PositBits, new <#= structName#>(128).PositBits);
+        }
+
+        [Fact]
+        public void <#= structName#>_FusedDotProductIsCorrect()
+        {
+            var positArray1 = new <#= structName #>[3];
+            var positArray2 = new <#= structName #>[3];
+            positArray1[0] = new <#= structName #>(1);
+            positArray1[1] = new <#= structName #>(2);
+            positArray1[2] = new <#= structName #>(3);
+
+            positArray2[0] = new <#= structName #>(1);
+            positArray2[1] = new <#= structName #>(2);
+            positArray2[2] = new <#= structName #>(4);
+            Assert.AreEqual(<#= structName #>.FusedDotProduct(positArray1, positArray2).PositBits, new <#= structName #>(17).PositBits);
+
+            var positArray3 = new <#= structName #>[3];
+            positArray3[0] = new <#= structName #>(-1);
+            positArray3[1] = new <#= structName #>(2);
+            positArray3[2] = new <#= structName #>(-100);
+            Assert.AreEqual(<#= structName #>.FusedDotProduct(positArray1, positArray3), new <#= structName #>(-297));
+
+             var positArray4 = new <#= structName #>[3];
+            positArray4[0] = new <#= structName #>(-1);
+            positArray4[1] = new <#= structName #>(2);
+            positArray4[2] = new <#= structName #>(<#= structName #>.MaxValueBitMask, true);
+            Assert.AreEqual(<#= structName #>.FusedDotProduct(positArray1, positArray4), new <#= structName #>(<#= structName #>.MaxValueBitMask, true));
+        }
+
+        [Fact]
+        public void <#= structName#>_ConversionToOtherEnvsIsCorrect()
+        {
+<#for (var n = 0; n<3; n++){ 
+    for(var MaxEs = 0; MaxEs<=4; MaxEs++){
+        var destinationStructName = "Posit"+positSizes[n]+"E"+MaxEs;
+        if (destinationStructName == structName) continue;#>
+
+            Assert.AreEqual((<#= destinationStructName #>)new <#= structName #>(<#= structName #>.NaNBitMask, true), new <#= destinationStructName #>( <#= destinationStructName #>.NaNBitMask, true));	
+            for(var i = 0; i < <#= positSizes[n] * 200 #>; i++){
+                //System.Console.WriteLine("<#= destinationStructName #> : " + 0.01*i*i*i*<#= MaxEs + 1 #> + " i: " + i );
+                Assert.AreEqual(((<#= destinationStructName #>)new <#= structName #>(0.01*i*i*i*<#= MaxEs + 1 #> )), new <#= destinationStructName #>((double) new <#= structName #>(0.01*i*i*i*<#= MaxEs + 1 #>)), "Converting value " + (0.01*i*i*i*<#= MaxEs + 1 #>) + "to <#= destinationStructName #> has failed. ");	
+            }
+
+            for(var i = 0; i < <#= positSizes[n] * 100 #>; i++){
+                //System.Console.WriteLine("<#= destinationStructName #> : " + (1.0-(1.0/(i+1))) + " i: " + i );
+                Assert.AreEqual((<#= destinationStructName #>)new <#= structName #>(1.0-(1.0/(i+1))), new <#= destinationStructName #>((double) new <#= structName #>( 1.0-(1.0/(i+1))) ), "Converting value " + (1.0-(1.0/(i+1))) + " to <#= destinationStructName #> has failed. ");	
+            }
+    <#}#>
+<#}#>
+        }
+    }
+}
+<#
+    }
+}
+#>
+
+<#
+
+manager.Process();
+
+#>
+<#+
+// Preserve the original .NET Framework literals when transforming with modern .NET.
+private static string FormatNumber(double value)
+{
+    return value.ToString("G15", CultureInfo.InvariantCulture);
+}
+#>

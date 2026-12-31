@@ -1,15 +1,10 @@
 using System;
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using System.Runtime.CompilerServices;
 
 namespace Lombiq.Arithmetics;
 
-[SuppressMessage(
-    "Major Bug",
-    "S1244:Floating point numbers should not be tested for equality",
-    Justification = "Only test zero, should be exactly zero.")]
-public readonly struct Posit32 : IComparable, IConvertible, IFormattable, IEquatable<Posit32>, IComparable<Posit32>
+public readonly partial struct Posit32 : IComparable, IConvertible, IFormattable, IEquatable<Posit32>, IComparable<Posit32>
 {
     public uint PositBits { get; }
 
@@ -28,6 +23,8 @@ public readonly struct Posit32 : IComparable, IConvertible, IFormattable, IEquat
     public const byte SizeMinusFixedBits = Size - 4;
 
     public const short QuireSize = 512;
+
+    public const short QuireFractionSize = 240;
 
     #endregion Posit structure
 
@@ -64,174 +61,15 @@ public readonly struct Posit32 : IComparable, IConvertible, IFormattable, IEquat
     public Posit32(uint bits, bool fromBitMask) =>
         PositBits = fromBitMask ? bits : new Posit32(bits).PositBits;
 
-    public Posit32(Quire q)
-    {
-        PositBits = NaNBitMask;
-        var sign = false;
-        var positionOfMostSigniFicantOne = 511;
-        var firstSegment = (ulong)(q >> (QuireSize - 64));
-        if (firstSegment >= 0x_8000_0000_0000_0000)
-        {
-            q = ~q;
-            q += 1;
-            sign = true;
-        }
+    public partial Posit32(Quire q);
 
-        firstSegment = (ulong)(q >> (QuireSize - 64));
-        while (firstSegment < 0x_8000_0000_0000_0000)
-        {
-            q <<= 1;
-            positionOfMostSigniFicantOne -= 1;
-            firstSegment = (ulong)(q >> (QuireSize - 64));
-        }
+    public Posit32(uint value) => PositBits = FromIntegerBits(value, 1UL << 31, signed: false);
 
-        var scaleFactor = positionOfMostSigniFicantOne - 240;
-        if (positionOfMostSigniFicantOne == 0)
-        {
-            PositBits = 0;
-            return;
-        }
+    public Posit32(int value) => PositBits = FromIntegerBits((uint)value, 1UL << 31, signed: true);
 
-        var resultRegimeKValue = scaleFactor / (1 << MaximumExponentSize);
-        var resultExponentBits = (uint)(scaleFactor % (1 << MaximumExponentSize));
-        if (resultExponentBits < 0)
-        {
-            resultRegimeKValue -= 1;
-            resultExponentBits += 1 << MaximumExponentSize;
-        }
+    public Posit32(float floatBits) => this = FromSingleBits(BitConverter.SingleToUInt32Bits(floatBits));
 
-        PositBits = AssemblePositBitsWithRounding(sign, resultRegimeKValue, resultExponentBits, (uint)(q >> (QuireSize - 32)));
-    }
-
-    public Posit32(uint value)
-    {
-        PositBits = value;
-        if (value == 0) return;
-
-        var exponentValue = (byte)(GetMostSignificantOnePosition(PositBits) - 1);
-
-        byte kValue = 0;
-        while (exponentValue >= 1 << MaximumExponentSize && kValue < Size - 1)
-        {
-            exponentValue -= 1 << MaximumExponentSize;
-            kValue++;
-        }
-
-        PositBits = AssemblePositBitsWithRounding(signBit: false, kValue, exponentValue, PositBits);
-    }
-
-    public Posit32(int value) =>
-        PositBits = value >= 0
-            ? new Posit32((uint)value).PositBits
-            : GetTwosComplement(new Posit32((uint)-value).PositBits);
-
-    public Posit32(float floatBits)
-    {
-        PositBits = NaNBitMask;
-        if (float.IsInfinity(floatBits) || float.IsNaN(floatBits))
-        {
-            return;
-        }
-
-        if (floatBits == 0)
-        {
-            PositBits = 0;
-            return;
-        }
-
-        uint uintRepresentation;
-        unsafe
-        {
-            uint* floatPointer = (uint*)&floatBits;
-            uintRepresentation = *floatPointer;
-        }
-
-        var signBit = (uintRepresentation & SignBitMask) != 0;
-        int scaleFactor = (int)((uintRepresentation << 1) >> 24) - 127;
-        var fractionBits = uintRepresentation & Float32FractionMask;
-
-        // Adding the hidden bit if it is one.
-        if (scaleFactor != -127) fractionBits += Float32HiddenBitMask;
-        else scaleFactor += 1;
-
-        var regimeKValue = scaleFactor / (1 << MaximumExponentSize);
-        if (scaleFactor < 0) regimeKValue--;
-
-        var exponentValue = (uint)(scaleFactor - (regimeKValue * (1 << MaximumExponentSize)));
-        if (exponentValue == 1 << MaximumExponentSize)
-        {
-            regimeKValue += 1;
-            exponentValue = 0;
-        }
-
-        if (regimeKValue < -(Size - 2))
-        {
-            regimeKValue = -(Size - 2);
-            exponentValue = 0;
-        }
-
-        if (regimeKValue > (Size - 2))
-        {
-            regimeKValue = Size - 2;
-            exponentValue = 0;
-        }
-
-        PositBits = AssemblePositBitsWithRounding(signBit, regimeKValue, exponentValue, fractionBits);
-    }
-
-    public Posit32(double doubleBits)
-    {
-        PositBits = NaNBitMask;
-        if (double.IsInfinity(doubleBits) || double.IsNaN(doubleBits))
-        {
-            return;
-        }
-
-        if (doubleBits == 0)
-        {
-            PositBits = 0;
-            return;
-        }
-
-        ulong ulongRepresentation;
-        unsafe
-        {
-            ulong* doublePointer = (ulong*)&doubleBits;
-            ulongRepresentation = *doublePointer;
-        }
-
-        var signBit = (ulongRepresentation & ((ulong)SignBitMask << 32)) != 0;
-        int scaleFactor = (int)((ulongRepresentation << 1) >> 53) - 1_023;
-        uint fractionBits = (uint)((ulongRepresentation & Double64FractionMask) >> 21);
-
-        // Adding the hidden bit if it is one.
-        if (scaleFactor != -1_023) fractionBits += (uint)(Double64HiddenBitMask >> 21);
-        else scaleFactor += 1;
-
-        var regimeKValue = scaleFactor / (1 << MaximumExponentSize);
-        if (scaleFactor < 0) regimeKValue--;
-
-        var exponentValue = (uint)(scaleFactor - (regimeKValue * (1 << MaximumExponentSize)));
-        if (exponentValue == 1 << MaximumExponentSize)
-        {
-            regimeKValue += 1;
-            exponentValue = 0;
-        }
-
-        if (regimeKValue < -(Size - 2))
-        {
-            regimeKValue = -(Size - 2);
-            exponentValue = 0;
-        }
-
-        if (regimeKValue > (Size - 2))
-        {
-            regimeKValue = Size - 2;
-            exponentValue = 0;
-        }
-
-        PositBits = AssemblePositBitsWithRounding(signBit, regimeKValue, exponentValue, fractionBits);
-    }
+    public Posit32(double doubleBits) => this = FromDoubleBits(BitConverter.DoubleToUInt64Bits(doubleBits));
 
     #endregion Posit constructors
 
@@ -463,35 +301,7 @@ public readonly struct Posit32 : IComparable, IConvertible, IFormattable, IEquat
     public static short CalculateScaleFactor(sbyte regimeKValue, uint exponentValue, byte maximumExponentSize) =>
         (short)((regimeKValue * (1 << maximumExponentSize)) + exponentValue);
 
-    public static Quire MultiplyIntoQuire(Posit32 left, Posit32 right)
-    {
-        if (left.IsZero() || right.IsZero()) return new Quire((ushort)QuireSize);
-        if (left.IsNaN() || right.IsNaN()) return new Quire(1, (ushort)QuireSize) << (QuireSize - 1);
-        var leftIsPositive = left.IsPositive();
-        var rightIsPositive = right.IsPositive();
-        var resultSignBit = leftIsPositive != rightIsPositive;
-
-        left = Abs(left);
-        right = Abs(right);
-        var leftFractionSize = left.FractionSizeWithoutSignCheck();
-        var rightFractionSize = right.FractionSizeWithoutSignCheck();
-
-        var longResultFractionBits = left.FractionWithHiddenBitWithoutSignCheck() *
-            (ulong)right.FractionWithHiddenBitWithoutSignCheck();
-        var fractionSizeChange = GetMostSignificantOnePosition(longResultFractionBits) - (leftFractionSize + rightFractionSize + 1);
-        var scaleFactor =
-            CalculateScaleFactor(left.GetRegimeKValue(), left.GetExponentValue(), MaximumExponentSize) +
-            CalculateScaleFactor(right.GetRegimeKValue(), right.GetExponentValue(), MaximumExponentSize);
-
-        scaleFactor += (int)fractionSizeChange;
-
-        var quireArray = new ulong[QuireSize / 64];
-        quireArray[0] = longResultFractionBits;
-        var resultQuire = new Quire(quireArray);
-        resultQuire <<= 240 - GetMostSignificantOnePosition(longResultFractionBits) + 1 + scaleFactor;
-
-        return !resultSignBit ? resultQuire : (~resultQuire) + 1;
-    }
+    public static partial Quire MultiplyIntoQuire(Posit32 left, Posit32 right);
 
     #endregion Helper methods for operations and conversions
 
@@ -523,13 +333,7 @@ public readonly struct Posit32 : IComparable, IConvertible, IFormattable, IEquat
         return position;
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Posit32 Abs(Posit32 input)
-    {
-        var signBit = input.PositBits >> (Size - 1);
-        var maskOfSignBits = 0 - signBit;
-        return new Posit32((input.PositBits ^ maskOfSignBits) + signBit, fromBitMask: true);
-    }
+    public static partial Posit32 Abs(Posit32 input);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static uint SetOne(uint bits, ushort index) => bits | (uint)(1 << index);
@@ -553,283 +357,38 @@ public readonly struct Posit32 : IComparable, IConvertible, IFormattable, IEquat
         return length;
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static uint GetTwosComplement(uint bits) => ~bits + 1;
+    public static partial uint GetTwosComplement(uint bits);
 
     #endregion Bit level Helper Methods
 
     #region Algebraic functions
 
-    public static Posit32 Sqrt(Posit32 number)
-    {
-        if (number.IsNaN() || number.IsZero()) return number;
-        if (!number.IsPositive()) return new Posit32(NaNBitMask, fromBitMask: true);
-
-        var inputScaleFactor = number.CalculateScaleFactor();
-        var inputFractionWithHiddenBit = number.FractionWithHiddenBitWithoutSignCheck();
-
-        if ((inputScaleFactor & 1) != 0)
-        {
-            // if the scaleFactor is odd, shift the number to make it even
-            inputScaleFactor -= 1;
-            inputFractionWithHiddenBit += inputFractionWithHiddenBit;
-        }
-
-        inputScaleFactor >>= 1;
-
-        uint resultFractionBits = 0;
-        uint startingEstimate = 0;
-        uint temporaryEstimate;
-        uint estimateMaskingBit = 1U << (int)number.FractionSizeWithoutSignCheck();
-
-        while (estimateMaskingBit != 0)
-        {
-            temporaryEstimate = startingEstimate + estimateMaskingBit;
-            if (temporaryEstimate <= inputFractionWithHiddenBit)
-            {
-                startingEstimate = temporaryEstimate + estimateMaskingBit;
-                inputFractionWithHiddenBit -= temporaryEstimate;
-                resultFractionBits += estimateMaskingBit;
-            }
-
-            inputFractionWithHiddenBit += inputFractionWithHiddenBit;
-            estimateMaskingBit >>= 1;
-        }
-
-        var resultRegimeKValue = inputScaleFactor / (1 << MaximumExponentSize);
-        var resultExponentBits = inputScaleFactor % (1 << MaximumExponentSize);
-        if (resultExponentBits < 0)
-        {
-            resultRegimeKValue -= 1;
-            resultExponentBits += 1 << MaximumExponentSize;
-        }
-
-        return new Posit32(
-            AssemblePositBitsWithRounding(signBit: false, resultRegimeKValue, (uint)resultExponentBits, resultFractionBits),
-            fromBitMask: true);
-    }
+    public static partial Posit32 Sqrt(Posit32 number);
 
     #endregion Algebraic functions
 
     #region Fused operations
 
-    public static Posit32 FusedSum(Posit32[] posits)
-    {
-        var resultQuire = new Quire((ushort)QuireSize);
+    public static partial Posit32 FusedSum(Posit32[] posits);
 
-        for (var i = 0; i < posits.Length; i++)
-        {
-            if (posits[i].IsNaN()) return posits[i];
-            resultQuire += (Quire)posits[i];
-        }
+    public static partial Quire FusedSum(Posit32[] posits, Quire startingValue);
 
-        return new Posit32(resultQuire);
-    }
+    public static partial Posit32 FusedDotProduct(Posit32[] positArray1, Posit32[] positArray2);
 
-    public static Quire FusedSum(Posit32[] posits, Quire startingValue)
-    {
-        var quireNaNMask = new Quire(1, (ushort)QuireSize) << (QuireSize - 1);
+    public static partial Posit32 FusedMultiplyAdd(Posit32 a, Posit32 b, Posit32 c);
 
-        if (startingValue == quireNaNMask) return quireNaNMask;
-        for (var i = 0; i < posits.Length; i++)
-        {
-            if (posits[i].IsNaN()) return quireNaNMask;
-            startingValue += (Quire)posits[i];
-        }
+    public static partial Posit32 FusedAddMultiply(Posit32 a, Posit32 b, Posit32 c);
 
-        return startingValue;
-    }
-
-    public static Posit32 FusedDotProduct(Posit32[] positArray1, Posit32[] positArray2)
-    {
-        if (positArray1.Length != positArray2.Length) return new Posit32(NaNBitMask, fromBitMask: true);
-
-        var resultQuire = new Quire((ushort)QuireSize);
-
-        for (var i = 0; i < positArray1.Length; i++)
-        {
-            if (positArray1[i].IsNaN()) return positArray1[i];
-            if (positArray2[i].IsNaN()) return positArray2[i];
-            resultQuire += MultiplyIntoQuire(positArray1[i], positArray2[i]);
-        }
-
-        return new Posit32(resultQuire);
-    }
-
-    public static Posit32 FusedMultiplyAdd(Posit32 a, Posit32 b, Posit32 c)
-    {
-        var positArray1 = new Posit32[2];
-        var positArray2 = new Posit32[2];
-
-        positArray1[0] = a;
-        positArray1[1] = new Posit32(1);
-        positArray2[0] = b;
-        positArray2[1] = c;
-
-        return FusedDotProduct(positArray1, positArray2);
-    }
-
-    public static Posit32 FusedAddMultiply(Posit32 a, Posit32 b, Posit32 c)
-    {
-        var positArray1 = new Posit32[2];
-        var positArray2 = new Posit32[2];
-
-        positArray1[0] = a;
-        positArray1[1] = b;
-        positArray2[0] = c;
-        positArray2[1] = c;
-
-        return FusedDotProduct(positArray1, positArray2);
-    }
-
-    public static Posit32 FusedMultiplyMultiplySubtract(Posit32 a, Posit32 b, Posit32 c, Posit32 d)
-    {
-        var positArray1 = new Posit32[2];
-        var positArray2 = new Posit32[2];
-
-        positArray1[0] = a;
-        positArray1[1] = -c;
-        positArray2[0] = b;
-        positArray2[1] = d;
-
-        return FusedDotProduct(positArray1, positArray2);
-    }
+    public static partial Posit32 FusedMultiplyMultiplySubtract(Posit32 a, Posit32 b, Posit32 c, Posit32 d);
 
     #endregion Fused operations
 
     #region Operators
 
-    [SuppressMessage(
-        "Critical Code Smell",
-        "S3776:Cognitive Complexity of methods should not be too high",
-        Justification = "Breaking this method up wouldn't be too helpful.")]
-    public static Posit32 operator +(Posit32 left, Posit32 right)
-    {
-        // Handling special cases first.
-        if (left.IsNaN()) return left;
-        if (right.IsNaN()) return right;
-        if (left.IsZero()) return right;
-        if (right.IsZero()) return left;
+    public static Posit32 operator +(Posit32 left, Posit32 right) =>
+        new(AddBits(left.PositBits, right.PositBits), fromBitMask: true);
 
-        var leftSignBit = left.PositBits >> (Size - 1);
-        var leftMaskOfSignBits = 0 - leftSignBit;
-        var leftAbsoluteValue = new Posit32((left.PositBits ^ leftMaskOfSignBits) + leftSignBit, fromBitMask: true);
-
-        var rightSignBit = right.PositBits >> (Size - 1);
-        var rightMaskOfSignBits = 0 - rightSignBit;
-        var rightAbsoluteValue = new Posit32((right.PositBits ^ rightMaskOfSignBits) + rightSignBit, fromBitMask: true);
-
-        var leftLengthOfRunOfBits = LengthOfRunOfBits(leftAbsoluteValue.PositBits, FirstRegimeBitPosition);
-        var rightLengthOfRunOfBits = LengthOfRunOfBits(rightAbsoluteValue.PositBits, FirstRegimeBitPosition);
-
-        var leftFractionSize = FractionSizeWithoutSignCheck(leftLengthOfRunOfBits);
-        var rightFractionSize = FractionSizeWithoutSignCheck(rightLengthOfRunOfBits);
-
-        var signBitsMatch = leftSignBit == rightSignBit;
-        sbyte leftRegimeKValue = leftAbsoluteValue.GetRegimeKValueWithoutSignCheck(leftLengthOfRunOfBits);
-        uint leftExponentValue = leftAbsoluteValue.GetExponentValueWithoutSignCheck(leftFractionSize);
-        sbyte rightRegimeKValue = rightAbsoluteValue.GetRegimeKValueWithoutSignCheck(rightLengthOfRunOfBits);
-        uint rightExponentValue = rightAbsoluteValue.GetExponentValueWithoutSignCheck(rightFractionSize);
-
-        var resultSignBit = leftAbsoluteValue > rightAbsoluteValue ? leftSignBit == 1 : rightSignBit == 1;
-        uint resultFractionBits = 0;
-
-        var leftScaleFactor = CalculateScaleFactor(leftRegimeKValue, leftExponentValue, MaximumExponentSize);
-        var rightScaleFactor = CalculateScaleFactor(rightRegimeKValue, rightExponentValue, MaximumExponentSize);
-
-        var scaleFactorDifference = leftScaleFactor - rightScaleFactor;
-
-        var scaleFactor =
-            scaleFactorDifference >= 0
-                ? leftScaleFactor
-                : rightScaleFactor;
-
-        var leftFraction = leftAbsoluteValue.FractionWithHiddenBitWithoutSignCheck(leftFractionSize);
-        var rightFraction = rightAbsoluteValue.FractionWithHiddenBitWithoutSignCheck(rightFractionSize);
-
-        if (scaleFactorDifference == 0)
-        {
-            // False positive, will cause nested ternary.
-#pragma warning disable S3240 // The simplest possible condition syntax should be used
-            if (signBitsMatch)
-            {
-                resultFractionBits += leftFraction + rightFraction;
-            }
-            else
-            {
-                resultFractionBits += leftFraction >= rightFraction
-                    ? leftFraction - rightFraction
-                    : rightFraction - leftFraction;
-            }
-#pragma warning restore S3240 // The simplest possible condition syntax should be used
-
-            scaleFactor += (short)(GetMostSignificantOnePosition(resultFractionBits) -
-                          leftFractionSize - 1);
-        }
-        else if (scaleFactorDifference > 0)
-        {
-            // The scale factor of the left Posit is bigger.
-            var fractionSizeDifference = (int)(leftFractionSize - rightFractionSize);
-            resultFractionBits += leftFraction;
-            var biggerPositMovedToLeft = (int)(FirstRegimeBitPosition - leftFractionSize - 1);
-            resultFractionBits <<= biggerPositMovedToLeft;
-            var smallerPositMovedToLeft = biggerPositMovedToLeft - scaleFactorDifference + fractionSizeDifference;
-
-            if (signBitsMatch)
-            {
-                resultFractionBits += smallerPositMovedToLeft >= 0
-                    ? rightFraction << smallerPositMovedToLeft
-                    : rightFraction >> -smallerPositMovedToLeft;
-            }
-            else
-            {
-                resultFractionBits -= smallerPositMovedToLeft >= 0
-                    ? rightFraction << smallerPositMovedToLeft
-                    : rightFraction >> -smallerPositMovedToLeft;
-            }
-
-            scaleFactor += (short)(GetMostSignificantOnePosition(resultFractionBits) - FirstRegimeBitPosition);
-        }
-        else
-        {
-            // The scale factor of the right Posit is bigger.
-            var fractionSizeDifference = (int)(rightFractionSize - leftFractionSize);
-            resultFractionBits += rightFraction;
-            var biggerPositMovedToLeft = (int)(FirstRegimeBitPosition - rightFractionSize - 1);
-            resultFractionBits <<= biggerPositMovedToLeft;
-
-            if (signBitsMatch)
-            {
-                resultFractionBits += biggerPositMovedToLeft + scaleFactorDifference + fractionSizeDifference >= 0
-                    ? leftFraction << (biggerPositMovedToLeft + scaleFactorDifference + fractionSizeDifference)
-                    : leftFraction >> -(biggerPositMovedToLeft + scaleFactorDifference + fractionSizeDifference);
-            }
-            else if (biggerPositMovedToLeft + scaleFactorDifference + fractionSizeDifference >= 0)
-            {
-                resultFractionBits -= leftFraction << (biggerPositMovedToLeft + scaleFactorDifference + fractionSizeDifference);
-            }
-            else
-            {
-                resultFractionBits -= leftFraction >> -(biggerPositMovedToLeft + scaleFactorDifference + fractionSizeDifference);
-            }
-
-            scaleFactor += (short)(GetMostSignificantOnePosition(resultFractionBits) - FirstRegimeBitPosition);
-        }
-
-        if (resultFractionBits == 0) return new Posit32(0, fromBitMask: true);
-
-        var resultRegimeKValue = scaleFactor / (1 << MaximumExponentSize);
-        var resultExponentBits = scaleFactor % (1 << MaximumExponentSize);
-        if (resultExponentBits < 0)
-        {
-            resultRegimeKValue -= 1;
-            resultExponentBits += 1 << MaximumExponentSize;
-        }
-
-        return new Posit32(
-            AssemblePositBitsWithRounding(resultSignBit, resultRegimeKValue, (uint)resultExponentBits, resultFractionBits),
-            fromBitMask: true);
-    }
+    private static partial uint AddBits(uint leftBits, uint rightBits);
 
     public static Posit32 operator +(Posit32 left, int right) => left + new Posit32(right);
 
@@ -845,13 +404,9 @@ public readonly struct Posit32 : IComparable, IConvertible, IFormattable, IEquat
 
     public static bool operator ==(Posit32 left, Posit32 right) => left.PositBits == right.PositBits;
 
-    public static bool operator >(Posit32 left, Posit32 right)
-    {
-        if (left.IsPositive() != right.IsPositive()) return left.IsPositive();
-        return left.IsPositive() ? left.PositBits > right.PositBits : !(left.PositBits > right.PositBits);
-    }
+    public static bool operator >(Posit32 left, Posit32 right) => left.CompareTo(right) > 0;
 
-    public static bool operator <(Posit32 left, Posit32 right) => !(left.PositBits > right.PositBits);
+    public static bool operator <(Posit32 left, Posit32 right) => left.CompareTo(right) < 0;
 
     public static bool operator !=(Posit32 left, Posit32 right) => !(left == right);
 
@@ -861,183 +416,28 @@ public readonly struct Posit32 : IComparable, IConvertible, IFormattable, IEquat
 
     public static Posit32 operator *(Posit32 left, int right) => left * new Posit32(right);
 
-    public static Posit32 operator *(Posit32 left, Posit32 right)
-    {
-        if (left.IsZero() || right.IsZero()) return new Posit32(0);
-        var leftIsPositive = left.IsPositive();
-        var rightIsPositive = right.IsPositive();
-        var resultSignBit = leftIsPositive != rightIsPositive;
+    public static Posit32 operator *(Posit32 left, Posit32 right) =>
+        new(MultiplyBits(left.PositBits, right.PositBits), fromBitMask: true);
 
-        left = Abs(left);
-        right = Abs(right);
-        var leftFractionSize = left.FractionSizeWithoutSignCheck();
-        var rightFractionSize = right.FractionSizeWithoutSignCheck();
-
-        var longResultFractionBits = left.FractionWithHiddenBitWithoutSignCheck() *
-            (ulong)right.FractionWithHiddenBitWithoutSignCheck();
-        var fractionSizeChange = GetMostSignificantOnePosition(longResultFractionBits) - (leftFractionSize + rightFractionSize + 1);
-        var resultFractionBits = (uint)(longResultFractionBits >> (int)(leftFractionSize + 1 + rightFractionSize + 1 - 32));
-        var scaleFactor =
-            CalculateScaleFactor(left.GetRegimeKValue(), left.GetExponentValue(), MaximumExponentSize) +
-            CalculateScaleFactor(right.GetRegimeKValue(), right.GetExponentValue(), MaximumExponentSize);
-
-        scaleFactor += (int)fractionSizeChange;
-
-        var resultRegimeKValue = scaleFactor / (1 << MaximumExponentSize);
-        var resultExponentBits = scaleFactor % (1 << MaximumExponentSize);
-        if (resultExponentBits < 0)
-        {
-            resultRegimeKValue -= 1;
-            resultExponentBits += 1 << MaximumExponentSize;
-        }
-
-        return new Posit32(
-            AssemblePositBitsWithRounding(resultSignBit, resultRegimeKValue, (uint)resultExponentBits, resultFractionBits),
-            fromBitMask: true);
-    }
+    private static partial uint MultiplyBits(uint leftBits, uint rightBits);
 
     public static Posit32 operator /(Posit32 left, int right) => left / new Posit32(right);
 
-    public static Posit32 operator /(Posit32 left, Posit32 right)
-    {
-        if (left.IsZero()) return new Posit32(0);
-        if (right.IsZero()) return new Posit32(NaNBitMask, fromBitMask: true);
-        var leftIsPositive = left.IsPositive();
-        var rightIsPositive = right.IsPositive();
-        var resultSignBit = leftIsPositive != rightIsPositive;
+    public static Posit32 operator /(Posit32 left, Posit32 right) =>
+        new(DivideBits(left.PositBits, right.PositBits), fromBitMask: true);
 
-        left = Abs(left);
-        right = Abs(right);
-        var leftFractionSize = left.FractionSizeWithoutSignCheck();
-        var rightFractionSize = right.FractionSizeWithoutSignCheck();
+    private static partial uint DivideBits(uint leftBits, uint rightBits);
 
-        var longResultFractionBits = ((ulong)left.FractionWithHiddenBitWithoutSignCheck() << (int)(63 - leftFractionSize)) /
-            (right.FractionWithHiddenBitWithoutSignCheck() << (int)(31 - rightFractionSize));
-        var fractionSizeChange = GetMostSignificantOnePosition(longResultFractionBits) - 33;
+    public static explicit operator int(Posit32 x) => (int)ToIntegerBits(x.PositBits, 1UL << 31, signed: true);
 
-        var scaleFactor =
-            CalculateScaleFactor(left.GetRegimeKValue(), left.GetExponentValue(), MaximumExponentSize) -
-            CalculateScaleFactor(right.GetRegimeKValue(), right.GetExponentValue(), MaximumExponentSize);
-        scaleFactor += fractionSizeChange;
+    public static explicit operator float(Posit32 x) => BitConverter.UInt32BitsToSingle(x.ToSingleBits());
 
-        var resultRegimeKValue = scaleFactor / (1 << MaximumExponentSize);
-        var resultExponentBits = scaleFactor % (1 << MaximumExponentSize);
-        if (resultExponentBits < 0)
-        {
-            resultRegimeKValue -= 1;
-            resultExponentBits += 1 << MaximumExponentSize;
-        }
+    public static explicit operator double(Posit32 x) => BitConverter.UInt64BitsToDouble(x.ToDoubleBits());
 
-        var resultFractionBits = (uint)(longResultFractionBits >> (resultRegimeKValue > 0 ? resultRegimeKValue + 1 : -resultRegimeKValue + 1));
+    /// <summary>Converts exactly to the matching 512-bit quire, preserving zero and NaR.</summary>
+    public static explicit operator Quire(Posit32 x) => ToQuire(x.PositBits);
 
-        return new Posit32(
-            AssemblePositBitsWithRounding(resultSignBit, resultRegimeKValue, (uint)resultExponentBits, resultFractionBits),
-            fromBitMask: true);
-    }
-
-    public static explicit operator int(Posit32 x)
-    {
-        uint result;
-        if (x.PositBits == 0) return 0;
-
-        var scaleFactor = (x.GetRegimeKValue() * (1 << MaximumExponentSize)) + x.GetExponentValue();
-
-        if (scaleFactor + 1 <= 31)
-        {
-            // The posit fits into the range
-            var mostSignificantOnePosition = GetMostSignificantOnePosition(x.FractionWithHiddenBit());
-
-            result = scaleFactor - mostSignificantOnePosition + 1 >= 0
-                ? x.FractionWithHiddenBit() << (int)(scaleFactor - mostSignificantOnePosition + 1)
-                : x.FractionWithHiddenBit() >> -(int)(scaleFactor - mostSignificantOnePosition + 1);
-        }
-        else
-        {
-            return x.IsPositive() ? int.MaxValue : int.MinValue;
-        }
-
-        return x.IsPositive() ? (int)result : (int)-result;
-    }
-
-    public static explicit operator float(Posit32 x)
-    {
-        if (x.IsNaN()) return float.NaN;
-        if (x.IsZero()) return 0F;
-
-        var floatBits = x.IsPositive() ? EmptyBitMask : SignBitMask;
-        float floatRepresentation;
-        var scaleFactor = (x.GetRegimeKValue() * (1 << MaximumExponentSize)) + x.GetExponentValue();
-
-        if (scaleFactor > 127) return x.IsPositive() ? float.MaxValue : float.MinValue;
-        if (scaleFactor < -127) return x.IsPositive() ? float.Epsilon : -float.Epsilon;
-
-        var fraction = x.Fraction();
-
-        if (scaleFactor == -127)
-        {
-            fraction >>= 1;
-            fraction += Float32HiddenBitMask >> 1;
-        }
-
-        floatBits += (uint)((scaleFactor + 127) << 23);
-
-        if (x.FractionSize() <= 23)
-        {
-            fraction <<= (int)(23 - x.FractionSize());
-        }
-        else
-        {
-            fraction >>= (int)-(23 - x.FractionSize());
-        }
-
-        floatBits += (fraction << (32 - GetMostSignificantOnePosition(fraction) - 1)) >> (32 - GetMostSignificantOnePosition(fraction) - 1);
-
-        unsafe
-        {
-            float* floatPointer = (float*)&floatBits;
-            floatRepresentation = *floatPointer;
-        }
-
-        return floatRepresentation;
-    }
-
-    public static explicit operator double(Posit32 x)
-    {
-        if (x.IsNaN()) return double.NaN;
-        if (x.IsZero()) return 0D;
-
-        ulong doubleBits = x.IsPositive() ? EmptyBitMask : ((ulong)SignBitMask) << 32;
-        double doubleRepresentation;
-        var scaleFactor = (x.GetRegimeKValue() * (1 << MaximumExponentSize)) + x.GetExponentValue();
-
-        var fraction = (ulong)x.Fraction();
-
-        doubleBits += (ulong)((scaleFactor + 1_023) << 52);
-
-        fraction <<= (int)(52 - x.FractionSize());
-        doubleBits += (fraction << (64 - GetMostSignificantOnePosition(fraction) - 1)) >> (64 - GetMostSignificantOnePosition(fraction) - 1);
-
-        unsafe
-        {
-            double* doublePointer = (double*)&doubleBits;
-            doubleRepresentation = *doublePointer;
-        }
-
-        return doubleRepresentation;
-    }
-
-    public static explicit operator Quire(Posit32 x)
-    {
-        if (x.IsNaN()) return new Quire(1, 512) << 511;
-        var quireArray = new ulong[QuireSize / 64];
-        quireArray[0] = x.FractionWithHiddenBit();
-        var resultQuire = new Quire(quireArray);
-        resultQuire <<= (int)(240 - x.FractionSize() + x.CalculateScaleFactor());
-        // This is not a conditional expression return because Hastlayer would throw a "You can't at the moment assign
-        // to a variable that you previously assigned to using a reference type-holding variable."
-        if (x.IsPositive()) return resultQuire;
-        return (~resultQuire) + 1;
-    }
+    private static partial Quire ToQuire(uint bits);
 
     #endregion Operators
 
@@ -1051,32 +451,17 @@ public readonly struct Posit32 : IComparable, IConvertible, IFormattable, IEquat
         throw new ArgumentException("Argument must be an other posit");
     }
 
-    public int CompareTo(Posit32 obj)
-    {
-        var otherIsNaN = obj.IsNaN();
+    public partial int CompareTo(Posit32 obj);
 
-        if (IsNaN()) return otherIsNaN ? 0 : -1;
-        if (otherIsNaN) return 1;
+    public override partial string ToString();
 
-        if (this < obj) return -1;
-        if (this > obj) return 1;
-        return 0;
-    }
+    public partial string ToString(string format, IFormatProvider formatProvider);
 
-    public override string ToString() => ((double)this).ToString(CultureInfo.InvariantCulture);
+    public partial string ToString(IFormatProvider provider);
 
-    public string ToString(string format, IFormatProvider formatProvider) => ((double)this).ToString(format, formatProvider);
+    public static partial Posit32 Parse(string number);
 
-    public string ToString(IFormatProvider provider) => ((double)this).ToString(provider);
-
-    public static Posit32 Parse(string number) => new(double.Parse(number, CultureInfo.InvariantCulture));
-
-    public static bool TryParse(string number, out Posit32 positResult)
-    {
-        var returnValue = double.TryParse(number, out double result);
-        positResult = new Posit32(result);
-        return returnValue;
-    }
+    public static partial bool TryParse(string number, out Posit32 positResult);
 
     public override bool Equals(object obj) => obj is Posit32 other && this == other;
 
@@ -1088,13 +473,13 @@ public readonly struct Posit32 : IComparable, IConvertible, IFormattable, IEquat
 
     public char ToChar(IFormatProvider provider) => throw new InvalidCastException();
 
-    public sbyte ToSByte(IFormatProvider provider) => (sbyte)(int)this;
+    public sbyte ToSByte(IFormatProvider provider) => (sbyte)this;
 
-    public byte ToByte(IFormatProvider provider) => (byte)(uint)this;
+    public byte ToByte(IFormatProvider provider) => (byte)this;
 
-    public short ToInt16(IFormatProvider provider) => (short)(int)this;
+    public short ToInt16(IFormatProvider provider) => (short)this;
 
-    public ushort ToUInt16(IFormatProvider provider) => (ushort)(uint)this;
+    public ushort ToUInt16(IFormatProvider provider) => (ushort)this;
 
     public int ToInt32(IFormatProvider provider) => (int)this;
 
