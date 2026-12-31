@@ -554,54 +554,7 @@ public readonly partial struct Posit32 : IComparable, IConvertible, IFormattable
 
     #region Algebraic functions
 
-    public static Posit32 Sqrt(Posit32 number)
-    {
-        if (number.IsNaN() || number.IsZero()) return number;
-        if (!number.IsPositive()) return new Posit32(NaNBitMask, fromBitMask: true);
-
-        var inputScaleFactor = number.CalculateScaleFactor();
-        var inputFractionWithHiddenBit = number.FractionWithHiddenBitWithoutSignCheck();
-
-        if ((inputScaleFactor & 1) != 0)
-        {
-            // if the scaleFactor is odd, shift the number to make it even
-            inputScaleFactor -= 1;
-            inputFractionWithHiddenBit += inputFractionWithHiddenBit;
-        }
-
-        inputScaleFactor >>= 1;
-
-        uint resultFractionBits = 0;
-        uint startingEstimate = 0;
-        uint temporaryEstimate;
-        uint estimateMaskingBit = 1U << (int)number.FractionSizeWithoutSignCheck();
-
-        while (estimateMaskingBit != 0)
-        {
-            temporaryEstimate = startingEstimate + estimateMaskingBit;
-            if (temporaryEstimate <= inputFractionWithHiddenBit)
-            {
-                startingEstimate = temporaryEstimate + estimateMaskingBit;
-                inputFractionWithHiddenBit -= temporaryEstimate;
-                resultFractionBits += estimateMaskingBit;
-            }
-
-            inputFractionWithHiddenBit += inputFractionWithHiddenBit;
-            estimateMaskingBit >>= 1;
-        }
-
-        var resultRegimeKValue = inputScaleFactor / (1 << MaximumExponentSize);
-        var resultExponentBits = inputScaleFactor % (1 << MaximumExponentSize);
-        if (resultExponentBits < 0)
-        {
-            resultRegimeKValue -= 1;
-            resultExponentBits += 1 << MaximumExponentSize;
-        }
-
-        return new Posit32(
-            AssemblePositBitsWithRounding(signBit: false, resultRegimeKValue, (uint)resultExponentBits, resultFractionBits),
-            fromBitMask: true);
-    }
+    public static partial Posit32 Sqrt(Posit32 number);
 
     #endregion Algebraic functions
 

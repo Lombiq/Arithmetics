@@ -159,6 +159,26 @@ ignored the division remainder, and the generated E2 types did not check for a N
 keep their former division. Independent exact-rational tests exhaust all posit8 pairs and cover 16/32-bit ties,
 remainder-decided rounding, saturation and seeded pairs.
 
+## Posit square root (2022 standard)
+
+`Sqrt` on `Posit8E2`, `Posit16E2`, `Posit32E2` and `Posit32` returns NaR for negative inputs or NaR, preserves
+zero, and rounds the nonnegative mathematical root once (sections 4.1, 5.1 and 5.5). The same template generates
+all four implementations. This corrects divergent 32-bit results: for example, `Posit32E2` now maps maxPos to
+`0x7FFF8000` and `Posit32` maps `0x49000001` to `0x44000001`. The exhaustive 8/16-bit results are unchanged.
+E0/E1/E3/E4 retain their previous square roots and are not part of this certification.
+
+For an n-bit positive input, the regime scan takes at most n - 1 shifts. Halve the scale rounding down, absorbing
+its low bit into the significand to give a radicand in [1, 4). Read n - 3 pairs starting with the two integer bits.
+Each step maintains `prefix = root * root + remainder` with `0 <= remainder < 2 * root + 1`: bringing down a pair
+quadruples the old prefix and adds 0-3, so the new root is twice the old root or one more. The trial subtraction
+decides which. The root needs at most n - 3 bits and even the pre-subtraction remainder fits n - 1 bits. The kernel
+uses only fixed-width words (32 bits for posit8/16, 64 for posit32) and 5, 13 or 29 root steps, respectively.
+
+These pairs consume every input bit (at most n - 5 fractional bits). The root includes the hidden bit, all possible
+output fraction bits and the appended-one boundary bit. The shared E2 rounder uses the remaining root bits and
+nonzero remainder as sticky information, so an exact boundary is distinguished from a root just above it.
+Reciprocal square root and hypot require their own single rounding; do not compose them from rounded `Sqrt` results.
+
 ## Contributing and support
 
 Bug reports, feature requests, comments, questions, code contributions, and love letters are warmly welcome, please do so via GitHub issues and pull requests. Please adhere to our [open-source guidelines](https://lombiq.com/open-source-guidelines) while doing so.
