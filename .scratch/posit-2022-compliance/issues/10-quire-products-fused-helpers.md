@@ -59,5 +59,9 @@
 - **After integrating ticket 16** (SDK `187cdc62`, Arithmetics `adb6d13`): both forced passes matched
   all 34 outputs and the merged files. Both analyzer builds remained clean; Arithmetics 476/476,
   full VHDL 111/111, NuGet Debug 1/1. The six ticket 10 approvals did not change during integration.
+- **After integrating ticket 19** (SDK `355cb0e9`, Arithmetics `ac113d9`): two forced generations
+  matched all 34 outputs and the merge index. Both analyzer builds had zero warnings/errors;
+  Arithmetics 490/490, full VHDL 115/115, NuGet Debug 1/1. All six ticket 10 approval blobs
+  are identical to SDK `f19ad663`.
 - [ ] Ticket 56: synthesize each helper and precision, measure resources, simulate against independent
   expectations and run device checks. CPU and VHDL approvals are not numerical FPGA evidence.
