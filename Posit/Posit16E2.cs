@@ -1519,6 +1519,91 @@ namespace Lombiq.Arithmetics
             return new Posit16E2(negative ? GetTwosComplement(resultBits) : resultBits, fromBitMask: true);
         }
 
+        /// <summary>Returns e raised to the input, rounded once per Posit Standard (2022), sections 4.1 and 5.5.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Posit16E2 Exp(Posit16E2 number)
+        {
+            if (number.PositBits == NaRBitMask) return number;
+            if (number.PositBits == EmptyBitMask) return new Posit16E2(FirstRegimeBitBitMask, fromBitMask: true);
+
+            const ulong topBit = 1UL << 63;
+            var negative = (number.PositBits & SignBitMask) != EmptyBitMask;
+            ulong input = negative ? GetTwosComplement(number.PositBits) : number.PositBits;
+            var inputAligned = input << 49;
+            var inputRegimeIsPositive = inputAligned >= topBit;
+            var inputRunProbe = inputRegimeIsPositive ? ~inputAligned : inputAligned;
+            var inputRunLength = 0;
+            while (inputRunProbe < topBit)
+            {
+                inputRunProbe <<= 1;
+                inputRunLength++;
+            }
+
+            var inputRest = inputAligned << (inputRunLength + 1);
+            var inputScale = ((inputRegimeIsPositive ? inputRunLength - 1 : -inputRunLength) << 2) +
+                (int)(inputRest >> 62);
+            var inputSignificand = (1UL << 14) | ((inputRest << 2) >> 50);
+
+            if (inputScale < -30) return new Posit16E2(FirstRegimeBitBitMask, fromBitMask: true);
+            if (inputScale >= 7) return new Posit16E2((ushort)(negative ? 1 : SignBitMask - 1), fromBitMask: true);
+
+            // Multiply the Q30 significand by floor(2^63 / ln(2)). Keep the full 95-bit product.
+            var m = inputSignificand << 16;
+            var low = m * (PositHelper.Log2E & uint.MaxValue);
+            var high = (m * (PositHelper.Log2E >> 32)) + (low >> 32);
+            var scale = 0;
+            ulong fraction;
+            // The binary point is 61 - inputScale bits from the bottom of high.
+            if (inputScale < -2)
+            {
+                fraction = high >> (-3 - inputScale);
+            }
+            else
+            {
+                scale = (int)(high >> (61 - inputScale));
+                fraction = (high << (3 + inputScale)) | ((low & uint.MaxValue) >> (29 - inputScale));
+            }
+
+            if (negative)
+            {
+                scale = -1 - scale;
+                fraction = ~fraction;
+            }
+
+            // Compensate the downward root/product truncations by 2^-58 relatively (ticket 20).
+            var power = PositHelper.Exp2Fraction(fraction);
+            power += power >> 58;
+
+            ulong magnitude;
+            if (scale >= 56)
+            {
+                magnitude = SignBitMask - 1;
+            }
+            else if (scale < -56)
+            {
+                magnitude = 1;
+            }
+            else
+            {
+                // Nonzero dyadic inputs cannot tie. Ticket 20 certifies the decision including base conversion.
+                var regimeK = scale >> 2;
+                var regime = regimeK >= 0 ? ~(ulong.MaxValue >> (regimeK + 1)) : topBit >> -regimeK;
+                var regimeLength = regimeK >= 0 ? regimeK + 2 : 1 - regimeK;
+                var exponentAndFraction = ((ulong)(scale & 3) << 62) |
+                    (((power) & (topBit - 1)) >> 1);
+                var encoding = regime | (exponentAndFraction >> regimeLength);
+                magnitude = encoding >> 49;
+                if ((encoding & (1UL << 48)) != 0 &&
+                    (fraction != 0 || (encoding & ((1UL << 48) - 1)) != 0 ||
+                    (magnitude & 1) != 0))
+                {
+                    magnitude++;
+                }
+            }
+
+            return new Posit16E2((ushort)magnitude, fromBitMask: true);
+        }
+
         #region Fused operations
 
         /// <summary>Returns the exact product of three factors rounded once (Posit Standard 2022, section 5.7).</summary>

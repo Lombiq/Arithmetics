@@ -373,6 +373,14 @@ one from `Exp2(x)`, it preserves tiny differences, including signed minPos. NaR 
 and inputs at or below -5, -13 or -29 respectively round to -1. Software and Hastlayer share a scaled,
 18-step series with a [separate rounding certificate](.scratch/posit-2022-compliance/issues/19-exp2-minus-one.md#comments).
 
+## Natural exponential (2022 standard)
+
+`Exp(x)` on `Posit8E2`, `Posit16E2`, `Posit32E2` and `Posit32` returns e raised to x, rounded once under
+sections 4.1 and 5.5. NaR propagates, zero gives one, and finite results stay between minPos and maxPos.
+Software and Hastlayer use a 95-bit fixed-point base conversion and at most 64 root products, not `Exp2`
+of a rounded posit. The [certificate](.scratch/posit-2022-compliance/issues/20-exp.md#comments) includes
+the conversion and product errors. `PositExpCalculator` reads the raw input in cell 0 and writes cell 1.
+
 ## Decimal input (2022 standard)
 
 `Posit8E2`, `Posit16E2`, `Posit32E2` (instance `Parse` and `TryParse`) and `Posit32` (static methods) accept

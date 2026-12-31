@@ -5,6 +5,8 @@ namespace Lombiq.Arithmetics
     /* This is needed because Hastlayer doesn't support generics yet. */
     internal static class PositHelper
     {
+        public const ulong Log2E = 0xB8AA3B295C17F0BBUL; // floor(2^63 / ln(2)), ticket 20.
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static byte SetOne(byte bits, ushort index) => (byte)(bits | (1 << index));
 
@@ -173,8 +175,8 @@ namespace Lombiq.Arithmetics
             return position;
         }
 
-        // Top-aligned fractional exponent, at most 49 bits. The leading 29 result bits (including the hidden
-        // bit) are exact for the wide E2 domains; see ticket 18 for the finite certificate.
+        // Top-aligned fractional exponent. The Q63 product error is below four units per bit.
+        // Tickets 18 (Exp2, up to 49 bits) and 20 (Exp, up to 64) certify their own rounding decisions.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static ulong Exp2Fraction(ulong fraction)
         {

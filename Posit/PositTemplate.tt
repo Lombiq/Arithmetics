@@ -1218,6 +1218,8 @@ if (maximumExponentSize > 0)
 <# if (maximumExponentSize == 2) { #>
 <#= GenerateExp2Minus1Member(positStructName, underlyingStructName, positSize) #>
 
+<#= GenerateExpMember(positStructName, underlyingStructName, positSize) #>
+
 <# } #>
         #region Fused operations
 
@@ -1974,6 +1976,8 @@ namespace Lombiq.Arithmetics
 <#= GenerateExp2Member("Posit32", "uint", 32) #>
 
 <#= GenerateExp2Minus1Member("Posit32", "uint", 32) #>
+
+<#= GenerateExpMember("Posit32", "uint", 32) #>
 
 <#= GenerateFmmMember("Posit32", "uint", 32) #>
 
@@ -3036,13 +3040,12 @@ string GenerateDivisionMember(string underlyingStructName, int size, bool isPart
     return code.ToString();
 }
 
-string GenerateExp2Member(string type, string storage, int size)
+StringBuilder StartExponentialMember(string type, string storage, E2Word word, string method, string basis, int minimumScale)
 {
-    var word = new E2Word(size, 64);
     var code = new StringBuilder();
-    code.AppendLine("        /// <summary>Returns 2 raised to the input, rounded once per Posit Standard (2022), sections 4.1 and 5.5.</summary>");
+    code.AppendLine("        /// <summary>Returns " + basis + " raised to the input, rounded once per Posit Standard (2022), sections 4.1 and 5.5.</summary>");
     code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
-    code.AppendLine("        public static " + type + " Exp2(" + type + " number)");
+    code.AppendLine("        public static " + type + " " + method + "(" + type + " number)");
     code.AppendLine("        {");
     code.AppendLine("            if (number.PositBits == NaRBitMask) return number;");
     code.AppendLine("            if (number.PositBits == EmptyBitMask) return new " + type + "(FirstRegimeBitBitMask, fromBitMask: true);");
@@ -3051,9 +3054,16 @@ string GenerateExp2Member(string type, string storage, int size)
     code.AppendLine("            var negative = (number.PositBits & SignBitMask) != EmptyBitMask;");
     code.AppendLine("            ulong input = negative ? GetTwosComplement(number.PositBits) : number.PositBits;");
     AppendE2OperandDecoding(code, word, "input");
-    code.AppendLine("            if (inputScale < -29) return new " + type + "(FirstRegimeBitBitMask, fromBitMask: true);");
+    code.AppendLine("            if (inputScale < " + FormatInvariant(minimumScale) + ") return new " + type + "(FirstRegimeBitBitMask, fromBitMask: true);");
     code.AppendLine("            if (inputScale >= 7) return new " + type + "((" + storage + ")(negative ? 1 : SignBitMask - 1), fromBitMask: true);");
     code.AppendLine();
+    return code;
+}
+
+string GenerateExp2Member(string type, string storage, int size)
+{
+    var word = new E2Word(size, 64);
+    var code = StartExponentialMember(type, storage, word, "Exp2", "2", -29);
     code.AppendLine("            // All remaining inputs fit exactly with 49 fractional bits. Arithmetic shift gives floor even for x < 0.");
     code.AppendLine("            var fixedPoint = (long)((inputSignificand << " + FormatInvariant(65 - size) + ") >> (14 - inputScale));");
     code.AppendLine("            if (negative) fixedPoint = -fixedPoint;");
@@ -3123,6 +3133,47 @@ string GenerateExp2Minus1Member(string type, string storage, int size)
     code.AppendLine();
     code.AppendLine("            var resultBits = (" + storage + ")magnitude;");
     code.AppendLine("            return new " + type + "(negative ? GetTwosComplement(resultBits) : resultBits, fromBitMask: true);");
+    code.Append("        }");
+    return code.ToString();
+}
+
+string GenerateExpMember(string type, string storage, int size)
+{
+    var word = new E2Word(size, 64);
+    var code = StartExponentialMember(type, storage, word, "Exp", "e", -30);
+    code.AppendLine("            // Multiply the Q30 significand by floor(2^63 / ln(2)). Keep the full 95-bit product.");
+    code.AppendLine("            var m = inputSignificand" + (size == 32 ? "" : " << " + FormatInvariant(32 - size)) + ";");
+    code.AppendLine("            var low = m * (PositHelper.Log2E & uint.MaxValue);");
+    code.AppendLine("            var high = (m * (PositHelper.Log2E >> 32)) + (low >> 32);");
+    code.AppendLine("            var scale = 0;");
+    code.AppendLine("            ulong fraction;");
+    code.AppendLine("            // The binary point is 61 - inputScale bits from the bottom of high.");
+    code.AppendLine("            if (inputScale < -2)");
+    code.AppendLine("            {");
+    code.AppendLine("                fraction = high >> (-3 - inputScale);");
+    code.AppendLine("            }");
+    code.AppendLine("            else");
+    code.AppendLine("            {");
+    code.AppendLine("                scale = (int)(high >> (61 - inputScale));");
+    code.AppendLine("                fraction = (high << (3 + inputScale)) | ((low & uint.MaxValue) >> (29 - inputScale));");
+    code.AppendLine("            }");
+    code.AppendLine();
+    code.AppendLine("            if (negative)");
+    code.AppendLine("            {");
+    code.AppendLine("                scale = -1 - scale;");
+    code.AppendLine("                fraction = ~fraction;");
+    code.AppendLine("            }");
+    code.AppendLine();
+    code.AppendLine("            // Compensate the downward root/product truncations by 2^-58 relatively (ticket 20).");
+    code.AppendLine("            var power = PositHelper.Exp2Fraction(fraction);");
+    code.AppendLine("            power += power >> 58;");
+    code.AppendLine();
+    AppendE2Rounding(code, word, "power", true, "fraction != 0", new[]
+    {
+        "Nonzero dyadic inputs cannot tie. Ticket 20 certifies the decision including base conversion."
+    });
+    code.AppendLine();
+    code.AppendLine("            return new " + type + "((" + storage + ")magnitude, fromBitMask: true);");
     code.Append("        }");
     return code.ToString();
 }
