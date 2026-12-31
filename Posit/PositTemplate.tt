@@ -158,6 +158,9 @@ if (maximumExponentSize != 0)
                 (<#= underlyingStructName #>)(q >> (QuireSize - Size)));
         }
 
+<# if (maximumExponentSize == 2) { #>
+<#= GenerateIntegerMembers(positStructName, underlyingStructName, positSize) #>
+<# } else { #>
         public <#= positStructName #>(uint value)
         {
             if (value == 0)
@@ -283,6 +286,7 @@ if (maximumExponentSize != 0)
                 ? new <#= positStructName #>((ulong)value).PositBits
                 : GetTwosComplement(new <#= positStructName #>((ulong)-value).PositBits);
 
+<# } #>
         public <#= positStructName #>(float floatBits)
         {
             PositBits = NaNBitMask;
@@ -1586,6 +1590,7 @@ if (maximumExponentSize > 0)
 
         #region Conversion Operators
 
+<# if (maximumExponentSize != 2) { #>
         public static explicit operator int(<#= positStructName #> x)
         {
             uint result;
@@ -1618,6 +1623,7 @@ if (maximumExponentSize > 0)
             return x.IsPositive() ? (int)result : (int)-result;
         }
 
+<# } #>
         public static explicit operator float(<#= positStructName #> x)
         {
             if (x.IsNaN()) return float.NaN;
@@ -1793,6 +1799,15 @@ for (var n = 0; n < 3; n++)
 
         public char ToChar(IFormatProvider provider) => throw new InvalidCastException();
 
+<# if (maximumExponentSize == 2) { #>
+        public sbyte ToSByte(IFormatProvider provider) => (sbyte)this;
+
+        public byte ToByte(IFormatProvider provider) => (byte)this;
+
+        public short ToInt16(IFormatProvider provider) => (short)this;
+
+        public ushort ToUInt16(IFormatProvider provider) => (ushort)this;
+<# } else { #>
         public sbyte ToSByte(IFormatProvider provider) => (sbyte)(int)this;
 
         public byte ToByte(IFormatProvider provider) => (byte)(uint)this;
@@ -1800,6 +1815,7 @@ for (var n = 0; n < 3; n++)
         public short ToInt16(IFormatProvider provider) => (short)(int)this;
 
         public ushort ToUInt16(IFormatProvider provider) => (ushort)(uint)this;
+<# } #>
 
         public int ToInt32(IFormatProvider provider) => (int)this;
 
@@ -1846,11 +1862,109 @@ namespace Lombiq.Arithmetics
 <#= GenerateMultiplicationMember("uint", 32, true) #>
 
 <#= GenerateDivisionMember("uint", 32, true) #>
+
+<#= GenerateIntegerMembers("Posit32", "uint", 32) #>
     }
 }
 <#
 templateFileManager.Process();
 #><#+
+string GenerateIntegerMembers(string type, string storage, int size)
+{
+    var code = new StringBuilder();
+    var word = new E2Word(size, 64);
+    var unsignedTypes = new[] { "byte", "ushort", "uint", "ulong" };
+    var signedTypes = new[] { "sbyte", "short", "int", "long" };
+    for (var i = 0; i < unsignedTypes.Length; i++)
+    {
+        var signBit = "1UL << " + FormatInvariant((8 << i) - 1);
+        foreach (var integer in new[] { signedTypes[i], unsignedTypes[i] })
+        {
+            var signed = integer == signedTypes[i];
+            var arguments = signBit + ", signed: " + (signed ? "true" : "false");
+            // Posit32 keeps its existing constructor and cast declaration positions.
+            if (type != "Posit32" || i != 2)
+            {
+                var bits = signed ? "(" + unsignedTypes[i] + ")value" : "value";
+                code.AppendLine("        public " + type + "(" + integer + " value) =>");
+                code.AppendLine("            PositBits = FromIntegerBits(" + bits + ", " + arguments + ");");
+                code.AppendLine();
+            }
+            if (type != "Posit32" || integer != "int")
+            {
+                code.AppendLine("        public static explicit operator " + integer + "(" + type + " x) =>");
+                code.AppendLine("            (" + integer + ")ToIntegerBits(x.PositBits, " + arguments + ");");
+                code.AppendLine();
+            }
+        }
+    }
+
+    code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+    code.AppendLine("        private static " + storage + " FromIntegerBits(ulong bits, ulong signBit, bool signed)");
+    code.AppendLine("        {");
+    code.AppendLine("            if (bits == signBit) return NaRBitMask;");
+    code.AppendLine("            if (bits == 0) return EmptyBitMask;");
+    code.AppendLine();
+    code.AppendLine("            const ulong topBit = 1UL << 63;");
+    code.AppendLine("            var negative = signed && bits > signBit;");
+    code.AppendLine("            // Subtraction modulo 2^64 also covers a 64-bit source (signBit << 1 is then zero).");
+    code.AppendLine("            var significand = negative ? (signBit << 1) - bits : bits;");
+    code.AppendLine("            var scale = 63;");
+    code.AppendLine("            while (significand < topBit)");
+    code.AppendLine("            {");
+    code.AppendLine("                significand <<= 1;");
+    code.AppendLine("                scale--;");
+    code.AppendLine("            }");
+    code.AppendLine();
+    AppendE2Rounding(code, word, "significand", false, "(significand & uint.MaxValue) != 0", new[]
+    {
+        "At most 18 bits fall off (scale <= 63). The entire low half is below the U1 bit,",
+        "so its OR preserves all such bits without turning a tie into a round-up.",
+    });
+    code.AppendLine();
+    code.AppendLine("            var resultBits = (" + storage + ")magnitude;");
+    code.AppendLine("            return negative ? GetTwosComplement(resultBits) : resultBits;");
+    code.AppendLine("        }");
+    code.AppendLine();
+    code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+    code.AppendLine("        private static ulong ToIntegerBits(" + storage + " bits, ulong signBit, bool signed)");
+    code.AppendLine("        {");
+    code.AppendLine("            if ((bits & (SignBitMask - 1)) == 0) return bits == EmptyBitMask ? 0UL : signBit;");
+    code.AppendLine();
+    code.AppendLine("            const ulong topBit = 1UL << 63;");
+    code.AppendLine("            var negative = (bits & SignBitMask) != 0;");
+    code.AppendLine("            ulong value = negative ? GetTwosComplement(bits) : bits;");
+    AppendE2OperandDecoding(code, word, "value");
+    code.AppendLine("            ulong magnitude;");
+    code.AppendLine("            if (valueScale >= 64)");
+    code.AppendLine("            {");
+    code.AppendLine("                magnitude = signBit;");
+    code.AppendLine("            }");
+    code.AppendLine("            else if (valueScale < 0)");
+    code.AppendLine("            {");
+    code.AppendLine("                // Half ties to zero, including for negative inputs to unsigned conversions.");
+    code.AppendLine("                magnitude = valueScale == -1 && valueSignificand > (1UL << (Size - 2)) ? 1UL : 0UL;");
+    code.AppendLine("            }");
+    code.AppendLine("            else");
+    code.AppendLine("            {");
+    code.AppendLine("                // Align the hidden bit at 63. The low 63 bits after scaling are the exact fraction.");
+    code.AppendLine("                var significand = valueSignificand << (65 - Size);");
+    code.AppendLine("                magnitude = significand >> (63 - valueScale);");
+    code.AppendLine("                var remainder = (significand << valueScale) & (topBit - 1);");
+    code.AppendLine("                if (remainder > (topBit >> 1) || (remainder == (topBit >> 1) && (magnitude & 1) != 0))");
+    code.AppendLine("                {");
+    code.AppendLine("                    magnitude++;");
+    code.AppendLine("                }");
+    code.AppendLine("            }");
+    code.AppendLine();
+    code.AppendLine("            // The signed minimum has the same bits as the out-of-range sentinel.");
+    code.AppendLine("            var limit = signed ? signBit - 1 : signBit | (signBit - 1);");
+    code.AppendLine("            var result = negative ? 0UL - magnitude : magnitude;");
+    code.AppendLine("            return magnitude > limit || (!signed && negative && magnitude != 0) ? signBit : result;");
+    code.AppendLine("        }");
+    return code.ToString();
+}
+
 string GenerateNaRMembers(string underlyingStructName)
 {
     return
@@ -2219,16 +2333,15 @@ string GenerateDivisionMember(string underlyingStructName, int size, bool isPart
     return code.ToString();
 }
 
-// The word the E2 kernels compute in. It is twice the posit size (at least 32 bits), so neither decoding, the
-// intermediate result nor the unbounded encoding drops a bit.
+// Twice the posit size, at least 32 bits for arithmetic or 64 for integer conversions.
 class E2Word
 {
-    public E2Word(int size)
+    public E2Word(int size, int minimumWidth = 32)
     {
         Size = size;
-        WideStructName = size == 32 ? "ulong" : "uint";
-        WideSize = size == 32 ? 64 : 32;
-        One = size == 32 ? "1UL" : "1U";
+        WideSize = Math.Max(size * 2, minimumWidth);
+        WideStructName = WideSize == 64 ? "ulong" : "uint";
+        One = WideSize == 64 ? "1UL" : "1U";
     }
 
     public int Size { get; private set; }
@@ -2247,11 +2360,15 @@ void AppendE2OperandMagnitudes(StringBuilder code, E2Word word)
     code.AppendLine("            " + word.WideStructName + " right = rightIsNegative ? GetTwosComplement(rightBits) : rightBits;");
 }
 
-// Declares each magnitude's scale and hidden-bit significand: leftScale, leftSignificand, rightScale, rightSignificand.
-void AppendE2OperandDecoding(StringBuilder code, E2Word word)
+// Declares each magnitude's scale and significand with the hidden bit at Size - 2.
+void AppendE2OperandDecoding(StringBuilder code, E2Word word, params string[] names)
 {
-    code.AppendLine("            // Decode both magnitudes from their top-aligned regime; truncated exponent and fraction bits read as 0.");
-    foreach (var name in new[] { "left", "right" })
+    if (names.Length == 0)
+    {
+        code.AppendLine("            // Decode both magnitudes from their top-aligned regime; truncated exponent and fraction bits read as 0.");
+        names = new[] { "left", "right" };
+    }
+    foreach (var name in names)
     {
         code.AppendLine("            var " + name + "Aligned = " + name + " << " + FormatInvariant(word.WideSize - word.Size + 1) + ";");
         code.AppendLine("            var " + name + "RegimeIsPositive = " + name + "Aligned >= topBit;");

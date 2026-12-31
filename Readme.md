@@ -81,6 +81,27 @@ signed maxPos, nonzero underflow clamps to signed minPos, and ties use the liter
 boundary with an even least-significant encoding bit. Zero and NaR are preserved. Other exponent-size conversions remain
 extensions and are not certified by this E2 compliance claim.
 
+## Posit integer conversions (2022 standard)
+
+`Posit8E2`, `Posit16E2`, `Posit32E2` and `Posit32` accept `sbyte`, `byte`, `short`, `ushort`, `int`, `uint`, `long`
+and `ulong` constructors and convert back by explicit cast or the corresponding `IConvertible` method.
+Section 6.4 reserves the input bit pattern with only the top bit set, **even for unsigned types**.
+For example, `new Posit32((byte)128)` is NaR, but `new Posit32(128)` is 128. To supply that numeric value, widen
+the integer first. For an existing posit encoding, use `fromBitMask: true` to bypass numerical conversion.
+All other integers round directly to the target posit per section 4.1, without a floating-point intermediate.
+The `int` arithmetic overloads still convert first and then perform one separately rounded operation.
+
+Integer output uses section 5.2 `nearestInt` (ties to the even integer) before checking range, not truncation
+or saturation. For example, -0.5 converts to unsigned zero; -0.75 converts to the target sentinel. NaR and
+out-of-range results return the target MSB alone: the signed minimum or the unsigned midpoint. That pattern
+can also be an in-range result, so it does not uniquely indicate failure. `int.MaxValue` rounds to 2^31 in
+posit32 and therefore converts back to `int.MinValue`. Non-E2 extensions retain their legacy conversions.
+
+The SDK's `PositIntegerConversionCalculator` uses 21 32-bit cells per call. Cells 0-1 contain the integer
+(low word first), cell 2 an independent posit encoding. Cells 3-10 return posits for the low 8, 16, 32 and
+64 bits, signed then unsigned at each width. Cells 11-20 return integers in that order (zero-extended raw bits,
+low word first). The same generated kernels serve both 32-bit posit types.
+
 ## Posit unary operations (2022 standard)
 
 Fixed-size E0-E4 types and `Posit32` expose `Negate`, `Abs`, posit-valued `Sign`, `NearestInt`, `Ceiling`, `Floor`,

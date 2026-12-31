@@ -104,27 +104,9 @@ public readonly partial struct Posit32 : IComparable, IConvertible, IFormattable
         PositBits = AssemblePositBitsWithRounding(sign, resultRegimeKValue, resultExponentBits, (uint)(q >> (QuireSize - 32)));
     }
 
-    public Posit32(uint value)
-    {
-        PositBits = value;
-        if (value == 0) return;
+    public Posit32(uint value) => PositBits = FromIntegerBits(value, 1UL << 31, signed: false);
 
-        var exponentValue = (byte)(GetMostSignificantOnePosition(PositBits) - 1);
-
-        byte kValue = 0;
-        while (exponentValue >= 1 << MaximumExponentSize && kValue < Size - 1)
-        {
-            exponentValue -= 1 << MaximumExponentSize;
-            kValue++;
-        }
-
-        PositBits = AssemblePositBitsWithRounding(signBit: false, kValue, exponentValue, PositBits);
-    }
-
-    public Posit32(int value) =>
-        PositBits = value >= 0
-            ? new Posit32((uint)value).PositBits
-            : GetTwosComplement(new Posit32((uint)-value).PositBits);
+    public Posit32(int value) => PositBits = FromIntegerBits((uint)value, 1UL << 31, signed: true);
 
     public Posit32(float floatBits)
     {
@@ -736,29 +718,7 @@ public readonly partial struct Posit32 : IComparable, IConvertible, IFormattable
 
     private static partial uint DivideBits(uint leftBits, uint rightBits);
 
-    public static explicit operator int(Posit32 x)
-    {
-        uint result;
-        if (x.PositBits == 0) return 0;
-
-        var scaleFactor = (x.GetRegimeKValue() * (1 << MaximumExponentSize)) + x.GetExponentValue();
-
-        if (scaleFactor + 1 <= 31)
-        {
-            // The posit fits into the range
-            var mostSignificantOnePosition = GetMostSignificantOnePosition(x.FractionWithHiddenBit());
-
-            result = scaleFactor - mostSignificantOnePosition + 1 >= 0
-                ? x.FractionWithHiddenBit() << (int)(scaleFactor - mostSignificantOnePosition + 1)
-                : x.FractionWithHiddenBit() >> -(int)(scaleFactor - mostSignificantOnePosition + 1);
-        }
-        else
-        {
-            return x.IsPositive() ? int.MaxValue : int.MinValue;
-        }
-
-        return x.IsPositive() ? (int)result : (int)-result;
-    }
+    public static explicit operator int(Posit32 x) => (int)ToIntegerBits(x.PositBits, 1UL << 31, signed: true);
 
     public static explicit operator float(Posit32 x)
     {
@@ -882,13 +842,13 @@ public readonly partial struct Posit32 : IComparable, IConvertible, IFormattable
 
     public char ToChar(IFormatProvider provider) => throw new InvalidCastException();
 
-    public sbyte ToSByte(IFormatProvider provider) => (sbyte)(int)this;
+    public sbyte ToSByte(IFormatProvider provider) => (sbyte)this;
 
-    public byte ToByte(IFormatProvider provider) => (byte)(uint)this;
+    public byte ToByte(IFormatProvider provider) => (byte)this;
 
-    public short ToInt16(IFormatProvider provider) => (short)(int)this;
+    public short ToInt16(IFormatProvider provider) => (short)this;
 
-    public ushort ToUInt16(IFormatProvider provider) => (ushort)(uint)this;
+    public ushort ToUInt16(IFormatProvider provider) => (ushort)this;
 
     public int ToInt32(IFormatProvider provider) => (int)this;
 

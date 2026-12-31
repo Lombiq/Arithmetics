@@ -112,6 +112,16 @@ namespace Lombiq.Arithmetics.Tests
         }
 
         [Fact]
+        public void IntegerConversionsMatchExactValues() =>
+            PositIntegerTests.Verify(16, bits =>
+            [
+                new Posit16E2((sbyte)bits).PositBits, new Posit16E2((byte)bits).PositBits,
+                new Posit16E2((short)bits).PositBits, new Posit16E2((ushort)bits).PositBits,
+                new Posit16E2((int)bits).PositBits, new Posit16E2((uint)bits).PositBits,
+                new Posit16E2((long)bits).PositBits, new Posit16E2(bits).PositBits,
+            ], bits => new Posit16E2((ushort)bits, fromBitMask: true));
+
+        [Fact]
         public void Posit16E2_IntConversionIsCorrect()
         {
             Assert.AreEqual(new Posit16E2(0).PositBits, 0);
@@ -126,7 +136,8 @@ namespace Lombiq.Arithmetics.Tests
             
             Assert.AreEqual((int)new Posit16E2(-1024), -1024);
 
-            Assert.AreEqual((int)new Posit16E2(int.MaxValue), 2147483647);
+            Assert.AreEqual(new Posit16E2(int.MinValue).PositBits, Posit16E2.NaRBitMask);
+            Assert.AreEqual((int)new Posit16E2(int.MaxValue), int.MinValue);
             Assert.AreEqual((int)new Posit16E2(int.MinValue), -2147483648);
             Assert.AreEqual((int)new Posit16E2(100), 100);						
         }
