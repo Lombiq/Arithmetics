@@ -1137,6 +1137,85 @@ namespace Lombiq.Arithmetics
             return new Posit8E2((byte)magnitude, fromBitMask: true);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Posit8E2 RSqrt(Posit8E2 number)
+        {
+            if (number.PositBits == EmptyBitMask || (number.PositBits & SignBitMask) != EmptyBitMask)
+            {
+                return new Posit8E2(NaRBitMask, fromBitMask: true);
+            }
+
+            const uint topBit = 1U << 31;
+            uint input = number.PositBits;
+            var inputAligned = input << 25;
+            var inputRegimeIsPositive = inputAligned >= topBit;
+            var inputRunProbe = inputRegimeIsPositive ? ~inputAligned : inputAligned;
+            var inputRunLength = 0;
+            while (inputRunProbe < topBit)
+            {
+                inputRunProbe <<= 1;
+                inputRunLength++;
+            }
+
+            var inputRest = inputAligned << (inputRunLength + 1);
+            var inputScale = ((inputRegimeIsPositive ? inputRunLength - 1 : -inputRunLength) << 2) +
+                (int)(inputRest >> 30);
+            var inputSignificand = (1U << 6) | ((inputRest << 2) >> 26);
+
+            // Normalize 1/x as 2^(2 * scale) times numerator / inputSignificand in [1, 4).
+            var scale = -inputScale >> 1;
+            var numerator = 1U << (6 + (inputScale & 1));
+            if (numerator < inputSignificand)
+            {
+                numerator <<= 2;
+                scale--;
+            }
+
+            // Scale both the remainder and trial by the denominator. The first shift restores the full numerator.
+            var remainder = numerator >> 2;
+            uint scaledRoot = 0;
+            uint root = 0;
+            for (var i = 0; i < 5; i++)
+            {
+                remainder <<= 2;
+                scaledRoot <<= 1;
+                root <<= 1;
+                var trial = (scaledRoot << 1) + inputSignificand;
+                if (remainder >= trial)
+                {
+                    remainder -= trial;
+                    scaledRoot += inputSignificand;
+                    root++;
+                }
+            }
+
+            uint magnitude;
+            if (scale >= 24)
+            {
+                magnitude = SignBitMask - 1;
+            }
+            else
+            {
+                // The root includes the hidden bit, up to Size - 5 fraction bits and the U1 bit (section 4.1).
+                // The exact scaled remainder retains every discarded bit of the reciprocal root.
+                var regimeK = scale >> 2;
+                var regime = regimeK >= 0 ? ~(uint.MaxValue >> (regimeK + 1)) : topBit >> -regimeK;
+                var regimeLength = regimeK >= 0 ? regimeK + 2 : 1 - regimeK;
+                var exponentAndFraction = ((uint)(scale & 3) << 30) |
+                    (((root << 27) & (topBit - 1)) >> 1);
+                var encoding = regime | (exponentAndFraction >> regimeLength);
+                magnitude = encoding >> 25;
+                if ((encoding & (1U << 24)) != 0 &&
+                    (remainder != 0 || (encoding & ((1U << 24) - 1)) != 0 ||
+                    (magnitude & 1) != 0))
+                {
+                    magnitude++;
+                }
+            }
+
+            return new Posit8E2((byte)magnitude, fromBitMask: true);
+        }
+
         #endregion
 
         /// <summary>Returns 2 raised to the input, rounded once per Posit Standard (2022), sections 4.1 and 5.5.</summary>

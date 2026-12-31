@@ -47,7 +47,7 @@
   The four `PositDecimalParsingCalculator` entry points transform to one new Catapult approval. Existing approvals
   are unchanged. Keep array reads inside the length guard: Hastlayer evaluates both sides of `&&`. Inspected
   generated guards, sign/status outputs, zero initialization, carry, sticky and rounding. Two forced T4 passes
-  matched all 34 outputs. SDK Debug analyzer rebuild and NuGet Release build: zero warnings/errors. Arithmetics
-  420/420, VHDL 73/73, NuGetTest Debug 1/1.
+  matched all 34 outputs after integrating ticket 31. SDK Debug analyzer rebuild and NuGet Release build: zero
+  warnings/errors. Arithmetics 432/432, VHDL 77/77, NuGetTest Debug 1/1.
 - **Deferred to ticket 56:** FPGA synthesis, latency/resource costs, HDL simulation and device comparison of
   result bits and statuses against the independent vectors. CPU checks and generated VHDL are not device evidence.

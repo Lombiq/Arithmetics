@@ -74,10 +74,6 @@ internal static class PositUnaryReference
             $"The exact unary result {value} is not representable at precision {size}."));
     }
 
-    [SuppressMessage(
-        "Security",
-        "CA5394:Do not use insecure randomness",
-        Justification = "Deterministic numerical test vectors, not security-sensitive randomness.")]
     public static IEnumerable<uint> Inputs(int size)
     {
         if (size <= 16)
@@ -118,6 +114,15 @@ internal static class PositUnaryReference
             }
         }
 
+        foreach (var bits in SeededInputs(size)) yield return bits;
+    }
+
+    [SuppressMessage(
+        "Security",
+        "CA5394:Do not use insecure randomness",
+        Justification = "Deterministic numerical test vectors, not security-sensitive randomness.")]
+    public static IEnumerable<uint> SeededInputs(int size)
+    {
         var random = new Random(20_220_504);
         for (var i = 0; i < 8192; i++) yield return (uint)random.NextInt64(1L << size);
     }
