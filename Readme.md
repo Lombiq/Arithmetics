@@ -381,6 +381,16 @@ Software and Hastlayer use a 95-bit fixed-point base conversion and at most 64 r
 of a rounded posit. The [certificate](.scratch/posit-2022-compliance/issues/20-exp.md#comments) includes
 the conversion and product errors. `PositExpCalculator` reads the raw input in cell 0 and writes cell 1.
 
+## Decimal exponential (2022 standard)
+
+`Exp10(x)` on `Posit8E2`, `Posit16E2`, `Posit32E2` and `Posit32` returns 10 raised to x, rounded once under
+sections 4.1 and 5.5. NaR propagates, zero gives one, and finite results outside the positive range clamp to
+minPos or maxPos. For example, `Posit16E2.Exp10` at 4 rounds 10000 to the even encoding of 9984.
+
+Software and Hastlayer use a fixed-point base change, not `Exp2` of a rounded posit product. The
+[full-domain certificate](.scratch/posit-2022-compliance/issues/22-exp10.md#comments) covers the base-change
+constant, up to 64 binary root products and two posit32 corrections checked independently with roots of 10.
+
 ## Binary logarithm (2022 standard)
 
 `Log2(x)` on `Posit8E2`, `Posit16E2`, `Posit32E2` and `Posit32` returns NaR for NaR, zero or negative inputs.

@@ -5,8 +5,6 @@ namespace Lombiq.Arithmetics
     /* This is needed because Hastlayer doesn't support generics yet. */
     internal static class PositHelper
     {
-        public const ulong Log2E = 0xB8AA3B295C17F0BBUL; // floor(2^63 / ln(2)), ticket 20.
-
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static byte SetOne(byte bits, ushort index) => (byte)(bits | (1 << index));
 
@@ -175,8 +173,8 @@ namespace Lombiq.Arithmetics
             return position;
         }
 
-        // Top-aligned fractional exponent. The Q63 product error is below four units per bit.
-        // Tickets 18 (Exp2, up to 49 bits) and 20 (Exp, up to 64) certify their own rounding decisions.
+        // Top-aligned fractional exponent. Ticket 18 certifies Exp2's 49-bit grid; tickets 20 and 22
+        // separately bound all 64 steps after the base changes for Exp and Exp10.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static ulong Exp2Fraction(ulong fraction)
         {
@@ -297,6 +295,12 @@ namespace Lombiq.Arithmetics
 
             return series;
         }
+
+        // floor(2^63 / ln(2)). See PositExpTests for the enclosing logarithm series.
+        public const ulong Log2E = 0xB8AA3B295C17F0BBUL;
+
+        // floor(2^62 * log2(10)). See PositExp10Tests for the enclosing powers of two.
+        public const ulong Log2Ten = 0xD49A784BCD1B8AFEUL;
 
         // Extract log2(m) in Q63 for a Q63 significand in [1, 2). Each normalized square
         // emits one bit. Ticket 24 bounds the total error in the original logarithm, not in m.

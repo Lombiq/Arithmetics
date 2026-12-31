@@ -44,28 +44,18 @@ public class PositExpTests
         Assert.Equal(expected, PositExpReference.Exp(bits, 32));
 
     [Fact]
-    public void CompiledConstantsMatchCertifiedFloors()
+    public void BaseConversionAndCorrectionMeetCertifiedBounds()
     {
-        var helper = typeof(Posit32).Assembly.GetType("Lombiq.Arithmetics.PositHelper", throwOnError: true);
         // Bound ln(2) by twice the atanh series at 1/3, with a geometric tail (ticket 20).
         var unit = BigInteger.One << 128;
         var log = BigInteger.Zero;
         for (var k = 1; k < 80; k += 2) log += (2 * unit) / (k * BigInteger.Pow(3, k));
         var conversion = (unit << 63) / log;
         Assert.Equal(conversion, (unit << 63) / (log + 41));
-        Assert.Equal((ulong)conversion, helper.GetField("Log2E").GetRawConstantValue());
+        Assert.Equal((ulong)conversion, PositHelper.Log2E);
 
-        var fraction = helper.GetMethod("Exp2Fraction").CreateDelegate<Func<ulong, ulong>>();
-        for (var bit = 1; bit <= 64; bit++)
-        {
-            var (lower, upper) = PositExp2Reference.EncloseFraction(1, bit);
-            const int shift = PositExp2Reference.Precision - 63;
-            Assert.Equal(lower >> shift, upper >> shift);
-            Assert.Equal((ulong)(lower >> shift), fraction(1UL << (64 - bit)));
-        }
-
-        // Even the largest product leaves room for the relative truncation correction.
-        var maximum = fraction(ulong.MaxValue);
+        // PositExp10Tests pins all 64 shared roots. Even the largest product must leave room for the correction.
+        var maximum = PositHelper.Exp2Fraction(ulong.MaxValue);
         Assert.True(maximum <= ulong.MaxValue - (maximum >> 58));
     }
 

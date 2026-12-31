@@ -35,7 +35,7 @@ deviations from one are bounded by `exp(t) - 1 < 2t` (geometric majorant); the c
 at 32 bits. At t >= 128 saturate by sign since e > 2 and maxPos <= 2^120.
 
 Otherwise `t = m * 2^(s-30)`, `2^30 <= m < 2^31`, `-30 <= s <= 6`. With S = 2^63 use
-`C = floor(S / ln(2)) = 0xB8AA3B295C17F0BB`. `CompiledConstantsMatchCertifiedFloors` sums the 40 terms
+`C = floor(S / ln(2)) = 0xB8AA3B295C17F0BB`. `BaseConversionAndCorrectionMeetCertifiedBounds` sums the 40 terms
 `2/(k * 3^k)` for odd k = 1..79 (twice atanh at 1/3), flooring each at scale 2^128. The next term times
 9/8 bounds the remaining tail by less than one unit. Adding 41 units covers that and all floors. Both
 reciprocal endpoints give C, checked against the compiled constant.
@@ -52,8 +52,9 @@ by `exp(z) <= 1/(1-z)` at `z = 129 ln(2)/S`.
 
 **Product.** `PositHelper.Exp2Fraction` consumes one bit per shift, at most 64. As in
 [ticket 18](18-certified-exp2-wide-formats.md#comments), each selected Q63 root floor and exact split-product
-floor loses less than 1/S relatively. The one-sided relative error is therefore below 128/S. The compiled
-single-bit products are checked for **all 64** positions against independent integer square-root enclosures
+floor loses less than 1/S relatively. The one-sided relative error is therefore below 128/S.
+`PositExp10Tests.CompiledConstantsMatchCertifiedFloors` checks the shared compiled single-bit products
+for **all 64** positions against independent integer square-root enclosures
 from `PositExp2Reference`, including the shifted tail at positions 33..64.
 
 To offset the downward bias, add `floor(P / 2^58)` to the stored product P. This is a relative adjustment
@@ -101,9 +102,9 @@ and `Exp2Fraction`; a static trace of the emitted branches and assignments recov
 in each kernel. Both conversion limbs and the correction are present. The 32-bit processes match after
 normalizing type and local names. All existing approvals are unchanged.
 
-After integrating ticket 24 on SDK 10.0.405, two forced T4 passes matched on all 34 outputs. SDK Debug
-rebuild and NuGet Release build passed with analyzers and zero warnings; Arithmetics 517/517, VHDL
-123/123 and NuGetTest Debug 1/1 passed. See the [coverage matrix](../coverage-matrix.md).
+After integrating tickets 22 and 24 on SDK 10.0.405, two forced T4 passes matched on all 34 outputs.
+SDK Debug rebuild and NuGet Release build passed with analyzers and zero warnings; Arithmetics 530/530,
+VHDL 127/127 and NuGetTest Debug 1/1 passed. See the [coverage matrix](../coverage-matrix.md).
 
 **Deferred to ticket 56:** FPGA synthesis, latency and resource measurements, numerical HDL simulation
 and device execution against the independent vectors. CPU and static VHDL checks do not establish these.
