@@ -1213,6 +1213,10 @@ if (maximumExponentSize > 0)
 <# } #>
         #region Fused operations
 
+<# if (maximumExponentSize == 2) { #>
+<#= GenerateFmmMember(positStructName, underlyingStructName, positSize) #>
+
+<# } #>
         public static <#= positStructName #> FusedSum(<#= positStructName #>[] posits)
         {
             var resultQuire = new Quire((ushort)QuireSize);
@@ -1955,6 +1959,8 @@ namespace Lombiq.Arithmetics
 <#= GenerateDecimalMembers("Posit32", "uint", 32, true) #>
 
 <#= GenerateExp2Member("Posit32", "uint", 32) #>
+
+<#= GenerateFmmMember("Posit32", "uint", 32) #>
 
 <#= GenerateQuireConstructor("Posit32", "uint", 32) #>
 
@@ -2755,6 +2761,68 @@ string GenerateMultiplicationMember(string underlyingStructName, int size, bool 
     code.AppendLine();
     code.AppendLine("            var resultBits = (" + underlyingStructName + ")magnitude;");
     code.AppendLine("            return leftIsNegative != rightIsNegative ? GetTwosComplement(resultBits) : resultBits;");
+    code.Append("        }");
+    return code.ToString();
+}
+
+string GenerateFmmMember(string type, string storage, int size)
+{
+    var word = new E2Word(size, size == 8 ? 32 : 64);
+    var code = new StringBuilder();
+    code.AppendLine("        /// <summary>Returns the exact product of three factors rounded once (Posit Standard 2022, section 5.7).</summary>");
+    code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+    code.AppendLine("        public static " + type + " FMM(" + type + " a, " + type + " b, " + type + " c)");
+    code.AppendLine("        {");
+    code.AppendLine("            var leftBits = a.PositBits;");
+    code.AppendLine("            var rightBits = b.PositBits;");
+    code.AppendLine("            var thirdBits = c.PositBits;");
+    code.AppendLine("            if (leftBits == NaRBitMask || rightBits == NaRBitMask || thirdBits == NaRBitMask)");
+    code.AppendLine("                return new " + type + "(NaRBitMask, fromBitMask: true);");
+    code.AppendLine("            if (leftBits == EmptyBitMask || rightBits == EmptyBitMask || thirdBits == EmptyBitMask)");
+    code.AppendLine("                return new " + type + "(EmptyBitMask, fromBitMask: true);");
+    code.AppendLine();
+    AppendE2OperandMagnitudes(code, word);
+    code.AppendLine("            var thirdIsNegative = (thirdBits & SignBitMask) != EmptyBitMask;");
+    code.AppendLine("            " + word.WideStructName + " third = thirdIsNegative ? GetTwosComplement(thirdBits) : thirdBits;");
+    code.AppendLine();
+    foreach (var operand in new[] { "left", "right", "third" }) AppendE2OperandDecoding(code, word, operand);
+
+    var hiddenBit = 3 * (size - 5);
+    string sticky = null;
+    code.AppendLine("            // E2 has at most Size - 5 fraction bits, so each decoded significand ends in three zeros.");
+    code.AppendLine("            var pair = (leftSignificand >> 3) * (rightSignificand >> 3);");
+    code.AppendLine("            var factor = thirdSignificand >> 3;");
+    if (size == 32)
+    {
+        hiddenBit -= 32;
+        code.AppendLine("            // Split the 56-bit pair at bit 32. The low partial product fits 60 bits; its carry");
+        code.AppendLine("            // completes the upper 52 bits of the exact 84-bit product.");
+        code.AppendLine("            var lowProduct = (pair & uint.MaxValue) * factor;");
+        code.AppendLine("            var product = ((pair >> 32) * factor) + (lowProduct >> 32);");
+        sticky = "((lowProduct | significand) & uint.MaxValue) != 0";
+    }
+    else
+    {
+        code.AppendLine("            var product = pair * factor;");
+    }
+
+    code.AppendLine();
+    code.AppendLine("            // Three normalized factors give [1, 8), so the leading bit advances by 0, 1 or 2.");
+    code.AppendLine("            var carry = (int)(product >> " + FormatInvariant(hiddenBit + 1) + ");");
+    code.AppendLine("            if (carry > 2) carry = 2;");
+    code.AppendLine("            var scale = leftScale + rightScale + thirdScale + carry;");
+    code.AppendLine("            var significand = product << (" + FormatInvariant(word.WideSize - 1 - hiddenBit) + " - carry);");
+    code.AppendLine();
+    AppendE2Rounding(code, word, "significand", true, sticky, new[]
+    {
+        size == 32
+            ? "The upper 32 bits span U1. Keep all lower bits sticky across the regime shift."
+            : "The entire product fits even after the regime shift."
+    });
+    code.AppendLine();
+    code.AppendLine("            var resultBits = (" + storage + ")magnitude;");
+    code.AppendLine("            if ((leftIsNegative != rightIsNegative) != thirdIsNegative) resultBits = GetTwosComplement(resultBits);");
+    code.AppendLine("            return new " + type + "(resultBits, fromBitMask: true);");
     code.Append("        }");
     return code.ToString();
 }

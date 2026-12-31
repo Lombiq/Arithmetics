@@ -44,6 +44,50 @@ internal static class PositMultiplicationReference
         return PositRoundingReference.Round(exact, size);
     }
 
+    public static uint FusedProduct(uint first, uint second, uint third, int size)
+    {
+        var a = PositEncodingReference.Decode(first, size);
+        var b = PositEncodingReference.Decode(second, size);
+        var c = PositEncodingReference.Decode(third, size);
+        var exact = a.IsNaR || b.IsNaR || c.IsNaR
+            ? PositEncodingReference.NaR
+            : PositEncodingReference.FromDyadic(
+                a.Coefficient * b.Coefficient * c.Coefficient,
+                a.Exponent + b.Exponent + c.Exponent);
+        return PositRoundingReference.Round(exact, size);
+    }
+
+    public static IEnumerable<(uint First, uint Second, uint Third)> HardAndSeededTriples(int size)
+    {
+        var specials = SpecialOperands(size);
+        foreach (var (a, b) in AllPairs(specials))
+        {
+            foreach (var c in specials) yield return (a, b, c);
+        }
+
+        if (size == 32)
+        {
+            // With D = 2^27, the product is 512 * (1 - 3/D + 4/D^3), just above the even U1 tie.
+            yield return (0x5FFF_FFFC, 0x4FFF_FFFC, 0x5800_0001);
+        }
+
+        var one = 1U << (size - 2);
+        foreach (var (left, right, _) in TiePairs(size, 20))
+        {
+            yield return (left, right, one - 1);
+            yield return (left, right, one);
+            yield return (left, right, one + 1);
+        }
+
+        var random = new Random(20_220_507 + size);
+        var limit = 1L << size;
+        for (var i = 0; i < 10_000; i++)
+        {
+            yield return (ScaleUniformOperand(random, size), ScaleUniformOperand(random, size), ScaleUniformOperand(random, size));
+            yield return ((uint)random.NextInt64(limit), (uint)random.NextInt64(limit), (uint)random.NextInt64(limit));
+        }
+    }
+
     /// <summary>
     /// Returns the n-bit encoding of <paramref name="coefficient"/> × 2^<paramref name="exponent"/>, rounded if not
     /// representable.
