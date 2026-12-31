@@ -35,7 +35,7 @@ Evidence values: `pending` means no ticket evidence recorded; `preserved` means 
 | 5.5 | exp10Minus1 | `Exp10Minus1` on all four surfaces | Pending | Pending | Pending |
 | 5.5 | log | `Log` on all four surfaces | Pending | Pending | Pending |
 | 5.5 | logPlus1 | `LogPlus1` on all four surfaces | Pending | Pending | Pending |
-| 5.5 | log2 | `Log2` on all four surfaces | Pending | Pending | Pending |
+| 5.5 | log2 | `Log2` on all four surfaces | [Ticket 24](issues/24-log2.md#comments): one generated E2 kernel, non-E2 unchanged | Verified: `PositLog2Reference` exact powers and independent atanh enclosures for every 8/16-bit input, both 32-bit surfaces on power neighbors, domain, hard and seeded cases; `PositLog2Tests` certifies every reduced significand | Four `PositLog2Calculator` entries checked on CPU; Catapult VHDL approved; synthesis, latency/resources, simulation and device checks deferred to 56 |
 | 5.5 | log2Plus1 | `Log2Plus1` on all four surfaces | Pending | Pending | Pending |
 | 5.5 | log10 | `Log10` on all four surfaces | Pending | Pending | Pending |
 | 5.5 | log10Plus1 | `Log10Plus1` on all four surfaces | Pending | Pending | Pending |
