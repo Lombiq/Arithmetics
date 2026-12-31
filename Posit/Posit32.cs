@@ -1,6 +1,5 @@
 using System;
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using System.Runtime.CompilerServices;
 
 namespace Lombiq.Arithmetics;
@@ -552,11 +551,11 @@ public readonly partial struct Posit32 : IComparable, IConvertible, IFormattable
 
     public partial int CompareTo(Posit32 obj);
 
-    public override string ToString() => ((double)this).ToString(CultureInfo.InvariantCulture);
+    public override partial string ToString();
 
-    public string ToString(string format, IFormatProvider formatProvider) => ((double)this).ToString(format, formatProvider);
+    public partial string ToString(string format, IFormatProvider formatProvider);
 
-    public string ToString(IFormatProvider provider) => ((double)this).ToString(provider);
+    public partial string ToString(IFormatProvider provider);
 
     public static partial Posit32 Parse(string number);
 
