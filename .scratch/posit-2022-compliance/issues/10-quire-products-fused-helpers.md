@@ -28,3 +28,33 @@
   4.2 and 5.11 footnote 13, not the impossible inclusive wording of 3.2. Check constructed boundaries,
   cancellation to zero and one unit, special values, chunking, permutations and separately rounded
   counterexamples against independently decoded BigInteger products and the section 4.1 rounding oracle.
+- `GenerateQuireProduct` decodes nonzero finite magnitudes in at most n-1 regime steps. The hidden bits
+  sit at n-2; their full product is below `2^(2n-2)` (at most 62 bits). Move it by the sum of scales
+  plus `8n-16 - 2(n-2)` bits. Negative shifts remove only padding because each factor is a multiple
+  of minPos. The largest shift plus the product width is at most `16n-30`, so at most two in-bounds
+  limbs suffice. Apply exact quire negation for opposite signs. `WriteFusedMembers` builds on this
+  product and ticket 09's checked adder; distribute `(a+b)*c` before accumulation. No intermediate
+  posit conversion. Partial declarations retain Posit32 metadata order; fMM and non-E2 outputs unchanged.
+- `PositQuireReference.FusedInputs` covers all posit8 pairs, wider core pairs, 6,144 seeded quadruples
+  per width, special combinations, U1 ties and adjacent units, and capacities by seeding one or two terms
+  below overflow. `FusedResults` multiplies independently decoded fixed-point integers and removes one
+  scale factor. Generated tests also check permutations, chunking, minPos-squared residuals, clamps,
+  input preservation, mismatches and sticky overflow. The SDK checks the same oracle via SimpleMemory.
+- `PositQuireProductCalculator` uses fixed two-term vectors (zero-padded) and one quire precision per
+  transformation. Both limb array settings are n/4; inlining is disabled to share the adder. Oversize
+  first lengths yield NaR for both sums and dot, mismatched lengths for dot only. Scalar outputs ignore
+  lengths. The exact outputs allow streaming. Inspected shape guards, product widths, shifts, sign,
+  limb and output addressing. With type names normalized the two 32-bit product and fused processes
+  agree up to bijective local renames. Hastlayer writes class arguments back: the first sum term
+  creates independent storage, avoiding both parameter reassignment and a non-rebindable class alias.
+- Existing Posit32Fused: the CPU sample retains a minPos residual across three chunks. The 160-term
+  HDL loop now handles the first term separately; exact pToQ and addition already propagate NaR.
+  Each Catapult and Xilinx approval drops the redundant NaR mask constructor, equality, left shift
+  and array-constructor proxy, plus IsNaN without inlining. Excluding the changed FusedSum, all
+  remaining processes were checked token-for-token: 13 identical and two bijective local-only renames
+  without inlining; five identical and five bijective renames with inlining.
+- Before integrating ticket 16: SDK 10.0.405; two forced passes matched all 34 outputs. Main Debug
+  analyzer rebuild and NuGet Release build: zero warnings/errors. Arithmetics 473/473, full VHDL
+  109/109, NuGet Debug 1/1.
+- [ ] Ticket 56: synthesize each helper and precision, measure resources, simulate against independent
+  expectations and run device checks. CPU and VHDL approvals are not numerical FPGA evidence.
