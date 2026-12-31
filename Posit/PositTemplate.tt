@@ -1056,6 +1056,8 @@ if (maximumExponentSize == 2)
 {
 #>
 <#= GenerateSqrtMember(positStructName, underlyingStructName, positSize, false) #>
+
+<#= GenerateSqrtMember(positStructName, underlyingStructName, positSize, false, reciprocal: true) #>
 <#
 }
 else
@@ -1928,6 +1930,8 @@ namespace Lombiq.Arithmetics
 
 <#= GenerateSqrtMember("Posit32", "uint", 32, true) #>
 
+<#= GenerateSqrtMember("Posit32", "uint", 32, false, reciprocal: true) #>
+
 <#= GenerateIntegerMembers("Posit32", "uint", 32) #>
     }
 }
@@ -2398,36 +2402,74 @@ string GenerateDivisionMember(string underlyingStructName, int size, bool isPart
     return code.ToString();
 }
 
-string GenerateSqrtMember(string positStructName, string underlyingStructName, int size, bool isPartialImplementation)
+string GenerateSqrtMember(string positStructName, string underlyingStructName, int size, bool isPartialImplementation, bool reciprocal = false)
 {
     var word = new E2Word(size);
     var partial = isPartialImplementation ? " partial" : string.Empty;
+    var method = reciprocal ? "RSqrt" : "Sqrt";
     var code = new StringBuilder();
 
     code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
-    code.AppendLine("        public static" + partial + " " + positStructName + " Sqrt(" + positStructName + " number)");
+    code.AppendLine("        public static" + partial + " " + positStructName + " " + method + "(" + positStructName + " number)");
     code.AppendLine("        {");
-    code.AppendLine("            if ((number.PositBits & SignBitMask) != EmptyBitMask) return new " + positStructName + "(NaRBitMask, fromBitMask: true);");
-    code.AppendLine("            if (number.PositBits == EmptyBitMask) return number;");
+    if (reciprocal)
+    {
+        code.AppendLine("            if (number.PositBits == EmptyBitMask || (number.PositBits & SignBitMask) != EmptyBitMask)");
+        code.AppendLine("            {");
+        code.AppendLine("                return new " + positStructName + "(NaRBitMask, fromBitMask: true);");
+        code.AppendLine("            }");
+    }
+    else
+    {
+        code.AppendLine("            if ((number.PositBits & SignBitMask) != EmptyBitMask) return new " + positStructName + "(NaRBitMask, fromBitMask: true);");
+        code.AppendLine("            if (number.PositBits == EmptyBitMask) return number;");
+    }
     code.AppendLine();
     code.AppendLine("            const " + word.WideStructName + " topBit = " + word.One + " << " + FormatInvariant(word.WideSize - 1) + ";");
     code.AppendLine("            " + word.WideStructName + " input = number.PositBits;");
     AppendE2OperandDecoding(code, word, "input");
-    code.AppendLine("            // Absorb the odd scale bit into the significand, placing its binary point after the top pair.");
-    code.AppendLine("            var scale = inputScale >> 1;");
-    code.AppendLine("            var pairs = inputSignificand << (" + FormatInvariant(word.WideSize - size) + " + (inputScale & 1));");
+    if (reciprocal)
+    {
+        code.AppendLine("            // Normalize 1/x as 2^(2 * scale) times numerator / inputSignificand in [1, 4).");
+        code.AppendLine("            var scale = -inputScale >> 1;");
+        code.AppendLine("            var numerator = " + word.One + " << (" + FormatInvariant(size - 2) + " + (inputScale & 1));");
+        code.AppendLine("            if (numerator < inputSignificand)");
+        code.AppendLine("            {");
+        code.AppendLine("                numerator <<= 2;");
+        code.AppendLine("                scale--;");
+        code.AppendLine("            }");
+        code.AppendLine();
+        code.AppendLine("            // Scale both the remainder and trial by the denominator. The first shift restores the full numerator.");
+        code.AppendLine("            var remainder = numerator >> 2;");
+        code.AppendLine("            " + word.WideStructName + " scaledRoot = 0;");
+    }
+    else
+    {
+        code.AppendLine("            // Absorb the odd scale bit into the significand, placing its binary point after the top pair.");
+        code.AppendLine("            var scale = inputScale >> 1;");
+        code.AppendLine("            var pairs = inputSignificand << (" + FormatInvariant(word.WideSize - size) + " + (inputScale & 1));");
+    }
     code.AppendLine("            " + word.WideStructName + " root = 0;");
-    code.AppendLine("            " + word.WideStructName + " remainder = 0;");
+    if (!reciprocal) code.AppendLine("            " + word.WideStructName + " remainder = 0;");
     code.AppendLine("            for (var i = 0; i < " + FormatInvariant(size - 3) + "; i++)");
     code.AppendLine("            {");
-    code.AppendLine("                // Each pair quadruples the prefix. After doubling its root, the next square costs 2 * root + 1.");
-    code.AppendLine("                remainder = (remainder << 2) | (pairs >> " + FormatInvariant(word.WideSize - 2) + ");");
-    code.AppendLine("                pairs <<= 2;");
+    if (reciprocal)
+    {
+        code.AppendLine("                remainder <<= 2;");
+        code.AppendLine("                scaledRoot <<= 1;");
+    }
+    else
+    {
+        code.AppendLine("                // Each pair quadruples the prefix. After doubling its root, the next square costs 2 * root + 1.");
+        code.AppendLine("                remainder = (remainder << 2) | (pairs >> " + FormatInvariant(word.WideSize - 2) + ");");
+        code.AppendLine("                pairs <<= 2;");
+    }
     code.AppendLine("                root <<= 1;");
-    code.AppendLine("                var trial = (root << 1) + 1;");
+    code.AppendLine("                var trial = " + (reciprocal ? "(scaledRoot << 1) + inputSignificand" : "(root << 1) + 1") + ";");
     code.AppendLine("                if (remainder >= trial)");
     code.AppendLine("                {");
     code.AppendLine("                    remainder -= trial;");
+    if (reciprocal) code.AppendLine("                    scaledRoot += inputSignificand;");
     code.AppendLine("                    root++;");
     code.AppendLine("                }");
     code.AppendLine("            }");
@@ -2441,7 +2483,9 @@ string GenerateSqrtMember(string positStructName, string underlyingStructName, i
         comment: new[]
         {
             "The root includes the hidden bit, up to Size - 5 fraction bits and the U1 bit (section 4.1).",
-            "All input bits were consumed, so a nonzero remainder puts the exact root above this prefix."
+            reciprocal
+                ? "The exact scaled remainder retains every discarded bit of the reciprocal root."
+                : "All input bits were consumed, so a nonzero remainder puts the exact root above this prefix."
         });
     code.AppendLine();
     code.AppendLine("            return new " + positStructName + "((" + underlyingStructName + ")magnitude, fromBitMask: true);");
