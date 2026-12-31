@@ -198,7 +198,31 @@ uses only fixed-width words (32 bits for posit8/16, 64 for posit32) and 5, 13 or
 These pairs consume every input bit (at most n - 5 fractional bits). The root includes the hidden bit, all possible
 output fraction bits and the appended-one boundary bit. The shared E2 rounder uses the remaining root bits and
 nonzero remainder as sticky information, so an exact boundary is distinguished from a root just above it.
-Reciprocal square root and hypot require their own single rounding; do not compose them from rounded `Sqrt` results.
+Compound functions such as reciprocal square root and hypot must not use a rounded `Sqrt` result.
+
+## Posit reciprocal square root (2022 standard)
+
+`Posit8E2`, `Posit16E2`, `Posit32E2` and `Posit32` expose `RSqrt(x)` (section 5.5 `rSqrt`). NaR, negative inputs
+and zero return NaR: zero has no finite reciprocal-root limit (section 5.1). Positive inputs return `1/sqrt(x)`
+rounded once (section 4.2, footnote 4). For example, `RSqrt(0x40000001)` in posit32 gives `0x3FFFFFFF`, whereas
+reciprocating the rounded square root gives `0x40000000`. The SDK's `PositRSqrtCalculator` reads the low n bits
+of memory cell 0 and writes the raw result to cell 1.
+
+`GenerateSqrtMember` uses the same digit-by-digit root and final rounding as `Sqrt`, but works directly on a
+rational radicand. Write `x = D * 2^(e - (n - 2))` with `2^(n - 2) <= D < 2^(n - 1)`. Set `s = floor(-e/2)`
+and `N = 2^(n - 2 + (e mod 2))`. If `N < D`, quadruple N and decrement s. Then `1/x = 2^(2s) * N/D` with
+`1 <= N/D < 4`. No reciprocal bits are discarded.
+
+After k steps (starting at 1), `N * 4^(k - 1) = D * root^2 + remainder`, with
+`0 <= remainder < D * (2 * root + 1)`. Start with zero root and `N/4` (exact). Each step quadruples the
+remainder and doubles both `root` and `scaledRoot = D * root`. Incrementing the doubled root costs exactly
+`2 * scaledRoot + D`; subtract it if affordable. This keeps the invariant with only shifts, comparisons and
+additions/subtractions. After n - 3 steps the root includes the section 4.1 boundary bit; the remainder is
+nonzero precisely when the exact root exceeds that prefix. This resolves even the closest cases without retries.
+
+Before a step the root is below `2^(n - 4)`, so even the quadrupled remainder is below `2^(2n - 2)` (the first
+step uses `N <= 2^n`). The scaled root and trial fit the same bound. As for `Sqrt`, the regime scan takes at
+most n - 1 shifts and the 5/13/29 steps use 32/32/64-bit words.
 
 ## Binary exponential (2022 standard)
 
