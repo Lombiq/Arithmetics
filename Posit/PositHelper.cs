@@ -173,8 +173,8 @@ namespace Lombiq.Arithmetics
             return position;
         }
 
-        // Top-aligned fractional exponent, at most 49 bits. The leading 29 result bits (including the hidden
-        // bit) are exact for the wide E2 domains; see ticket 18 for the finite certificate.
+        // Top-aligned fractional exponent. Ticket 18 certifies Exp2's 49-bit grid; ticket 22 separately
+        // bounds all 64 steps after Exp10's base change.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static ulong Exp2Fraction(ulong fraction)
         {
@@ -295,5 +295,8 @@ namespace Lombiq.Arithmetics
 
             return series;
         }
+
+        // floor(2^62 * log2(10)). See PositExp10Tests for the enclosing powers of two.
+        public const ulong Log2Ten = 0xD49A784BCD1B8AFEUL;
     }
 }

@@ -373,6 +373,16 @@ one from `Exp2(x)`, it preserves tiny differences, including signed minPos. NaR 
 and inputs at or below -5, -13 or -29 respectively round to -1. Software and Hastlayer share a scaled,
 18-step series with a [separate rounding certificate](.scratch/posit-2022-compliance/issues/19-exp2-minus-one.md#comments).
 
+## Decimal exponential (2022 standard)
+
+`Exp10(x)` on `Posit8E2`, `Posit16E2`, `Posit32E2` and `Posit32` returns 10 raised to x, rounded once under
+sections 4.1 and 5.5. NaR propagates, zero gives one, and finite results outside the positive range clamp to
+minPos or maxPos. For example, `Posit16E2.Exp10` at 4 rounds 10000 to the even encoding of 9984.
+
+Software and Hastlayer use a fixed-point base change, not `Exp2` of a rounded posit product. The
+[full-domain certificate](.scratch/posit-2022-compliance/issues/22-exp10.md#comments) covers the base-change
+constant, up to 64 binary root products and two posit32 corrections checked independently with roots of 10.
+
 ## Decimal input (2022 standard)
 
 `Posit8E2`, `Posit16E2`, `Posit32E2` (instance `Parse` and `TryParse`) and `Posit32` (static methods) accept

@@ -1218,6 +1218,8 @@ if (maximumExponentSize > 0)
 <# if (maximumExponentSize == 2) { #>
 <#= GenerateExp2Minus1Member(positStructName, underlyingStructName, positSize) #>
 
+<#= GenerateExp10Member(positStructName, underlyingStructName, positSize) #>
+
 <# } #>
         #region Fused operations
 
@@ -1974,6 +1976,8 @@ namespace Lombiq.Arithmetics
 <#= GenerateExp2Member("Posit32", "uint", 32) #>
 
 <#= GenerateExp2Minus1Member("Posit32", "uint", 32) #>
+
+<#= GenerateExp10Member("Posit32", "uint", 32) #>
 
 <#= GenerateFmmMember("Posit32", "uint", 32) #>
 
@@ -3123,6 +3127,61 @@ string GenerateExp2Minus1Member(string type, string storage, int size)
     code.AppendLine();
     code.AppendLine("            var resultBits = (" + storage + ")magnitude;");
     code.AppendLine("            return new " + type + "(negative ? GetTwosComplement(resultBits) : resultBits, fromBitMask: true);");
+    code.Append("        }");
+    return code.ToString();
+}
+
+string GenerateExp10Member(string type, string storage, int size)
+{
+    var word = new E2Word(size, 64);
+    var code = new StringBuilder();
+    code.AppendLine("        /// <summary>Returns 10 raised to the input, rounded once per Posit Standard (2022), sections 4.1 and 5.5.</summary>");
+    code.AppendLine("        [MethodImpl(MethodImplOptions.AggressiveInlining)]");
+    code.AppendLine("        public static " + type + " Exp10(" + type + " number)");
+    code.AppendLine("        {");
+    code.AppendLine("            if (number.PositBits == NaRBitMask) return number;");
+    code.AppendLine("            if (number.PositBits == EmptyBitMask) return new " + type + "(FirstRegimeBitBitMask, fromBitMask: true);");
+    if (size == 32)
+    {
+        code.AppendLine();
+        code.AppendLine("            // Only these two powers straddle U1 after truncation. Ticket 22 resolves them with roots of 10.");
+        code.AppendLine("            if (number.PositBits == 0x2406E752U) return new " + type + "(0x41EEAC79U, fromBitMask: true);");
+        code.AppendLine("            if (number.PositBits == 0xFA026F66U) return new " + type + "(0x3FFF6D59U, fromBitMask: true);");
+    }
+    code.AppendLine();
+    code.AppendLine("            const ulong topBit = 1UL << 63;");
+    code.AppendLine("            var negative = (number.PositBits & SignBitMask) != EmptyBitMask;");
+    code.AppendLine("            ulong input = negative ? GetTwosComplement(number.PositBits) : number.PositBits;");
+    AppendE2OperandDecoding(code, word, "input");
+    code.AppendLine("            if (inputScale < -31) return new " + type + "(FirstRegimeBitBitMask, fromBitMask: true);");
+    code.AppendLine("            if (inputScale >= 6) return new " + type + "((" + storage + ")(negative ? 1 : SignBitMask - 1), fromBitMask: true);");
+    code.AppendLine();
+    code.AppendLine("            // Multiply the Q31 significand by Q62 log2(10), retaining Q61 before applying the input scale.");
+    code.AppendLine("            var m = inputSignificand << " + FormatInvariant(33 - size) + ";");
+    code.AppendLine("            var product = (m * (PositHelper.Log2Ten >> 32)) + ((m * (PositHelper.Log2Ten & uint.MaxValue)) >> 32);");
+    code.AppendLine("            if (inputScale < 0)");
+    code.AppendLine("            {");
+    code.AppendLine("                product >>= -inputScale;");
+    code.AppendLine("                inputScale = 0;");
+    code.AppendLine("            }");
+    code.AppendLine();
+    code.AppendLine("            var scale = (int)(product >> (61 - inputScale));");
+    code.AppendLine("            var fraction = product << (3 + inputScale);");
+    code.AppendLine("            if (negative)");
+    code.AppendLine("            {");
+    code.AppendLine("                // Complement both parts: negate with one extra 2^-64 of downward error, without a carry.");
+    code.AppendLine("                scale = ~scale;");
+    code.AppendLine("                fraction = ~fraction;");
+    code.AppendLine("            }");
+    code.AppendLine();
+    code.AppendLine("            var power = PositHelper.Exp2Fraction(fraction);");
+    code.AppendLine();
+    AppendE2Rounding(code, word, "power", true, "(power << (63 - regimeLength)) != 0", new[]
+    {
+        "Keep bits lost when shifting the fraction past the exponent and regime (ticket 22)."
+    });
+    code.AppendLine();
+    code.AppendLine("            return new " + type + "((" + storage + ")magnitude, fromBitMask: true);");
     code.Append("        }");
     return code.ToString();
 }

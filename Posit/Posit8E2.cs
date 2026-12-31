@@ -1615,6 +1615,84 @@ namespace Lombiq.Arithmetics
             return new Posit8E2(negative ? GetTwosComplement(resultBits) : resultBits, fromBitMask: true);
         }
 
+        /// <summary>Returns 10 raised to the input, rounded once per Posit Standard (2022), sections 4.1 and 5.5.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Posit8E2 Exp10(Posit8E2 number)
+        {
+            if (number.PositBits == NaRBitMask) return number;
+            if (number.PositBits == EmptyBitMask) return new Posit8E2(FirstRegimeBitBitMask, fromBitMask: true);
+
+            const ulong topBit = 1UL << 63;
+            var negative = (number.PositBits & SignBitMask) != EmptyBitMask;
+            ulong input = negative ? GetTwosComplement(number.PositBits) : number.PositBits;
+            var inputAligned = input << 57;
+            var inputRegimeIsPositive = inputAligned >= topBit;
+            var inputRunProbe = inputRegimeIsPositive ? ~inputAligned : inputAligned;
+            var inputRunLength = 0;
+            while (inputRunProbe < topBit)
+            {
+                inputRunProbe <<= 1;
+                inputRunLength++;
+            }
+
+            var inputRest = inputAligned << (inputRunLength + 1);
+            var inputScale = ((inputRegimeIsPositive ? inputRunLength - 1 : -inputRunLength) << 2) +
+                (int)(inputRest >> 62);
+            var inputSignificand = (1UL << 6) | ((inputRest << 2) >> 58);
+
+            if (inputScale < -31) return new Posit8E2(FirstRegimeBitBitMask, fromBitMask: true);
+            if (inputScale >= 6) return new Posit8E2((byte)(negative ? 1 : SignBitMask - 1), fromBitMask: true);
+
+            // Multiply the Q31 significand by Q62 log2(10), retaining Q61 before applying the input scale.
+            var m = inputSignificand << 25;
+            var product = (m * (PositHelper.Log2Ten >> 32)) + ((m * (PositHelper.Log2Ten & uint.MaxValue)) >> 32);
+            if (inputScale < 0)
+            {
+                product >>= -inputScale;
+                inputScale = 0;
+            }
+
+            var scale = (int)(product >> (61 - inputScale));
+            var fraction = product << (3 + inputScale);
+            if (negative)
+            {
+                // Complement both parts: negate with one extra 2^-64 of downward error, without a carry.
+                scale = ~scale;
+                fraction = ~fraction;
+            }
+
+            var power = PositHelper.Exp2Fraction(fraction);
+
+            ulong magnitude;
+            if (scale >= 24)
+            {
+                magnitude = SignBitMask - 1;
+            }
+            else if (scale < -24)
+            {
+                magnitude = 1;
+            }
+            else
+            {
+                // Keep bits lost when shifting the fraction past the exponent and regime (ticket 22).
+                var regimeK = scale >> 2;
+                var regime = regimeK >= 0 ? ~(ulong.MaxValue >> (regimeK + 1)) : topBit >> -regimeK;
+                var regimeLength = regimeK >= 0 ? regimeK + 2 : 1 - regimeK;
+                var exponentAndFraction = ((ulong)(scale & 3) << 62) |
+                    (((power) & (topBit - 1)) >> 1);
+                var encoding = regime | (exponentAndFraction >> regimeLength);
+                magnitude = encoding >> 57;
+                if ((encoding & (1UL << 56)) != 0 &&
+                    ((power << (63 - regimeLength)) != 0 || (encoding & ((1UL << 56) - 1)) != 0 ||
+                    (magnitude & 1) != 0))
+                {
+                    magnitude++;
+                }
+            }
+
+            return new Posit8E2((byte)magnitude, fromBitMask: true);
+        }
+
         #region Fused operations
 
         /// <summary>Returns the exact product of three factors rounded once (Posit Standard 2022, section 5.7).</summary>
