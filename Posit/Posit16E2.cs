@@ -2112,10 +2112,45 @@ namespace Lombiq.Arithmetics
 
         public override string ToString() => ToString(CultureInfo.InvariantCulture);
 
-        public string ToString(string format, IFormatProvider formatProvider) =>
-            ((double)this).ToString(format, formatProvider);
+        public string ToString(string format, IFormatProvider formatProvider)
+        {
+            var characters = new uint[PositDecimal.Capacity];
+            var status = FormatDecimal(characters, characters.Length, out var length);
+            if (status != PositDecimal.Success) throw new OverflowException("Posit decimal output exceeds capacity.");
+            return PositDecimal.GetText(characters, length, format, formatProvider);
+        }
 
-        public string ToString(IFormatProvider provider) => ((double)this).ToString(provider);
+        public string ToString(IFormatProvider provider) => ToString(null, provider);
+
+        /// <summary>Writes exact invariant ASCII and returns a <see cref="PositDecimal"/> status.</summary>
+        public int FormatDecimal(uint[] characters, int capacity, out int length)
+        {
+            var negative = (PositBits & SignBitMask) != 0;
+            ulong value = negative ? GetTwosComplement(PositBits) : PositBits;
+            if (value == 0 || value == NaRBitMask)
+            {
+                return PositDecimal.Write(characters, capacity, out length, negative, 0, 0);
+            }
+
+            const ulong topBit = 1UL << 63;
+            var valueAligned = value << 49;
+            var valueRegimeIsPositive = valueAligned >= topBit;
+            var valueRunProbe = valueRegimeIsPositive ? ~valueAligned : valueAligned;
+            var valueRunLength = 0;
+            while (valueRunProbe < topBit)
+            {
+                valueRunProbe <<= 1;
+                valueRunLength++;
+            }
+
+            var valueRest = valueAligned << (valueRunLength + 1);
+            var valueScale = ((valueRegimeIsPositive ? valueRunLength - 1 : -valueRunLength) << 2) +
+                (int)(valueRest >> 62);
+            var valueSignificand = (1UL << 14) | ((valueRest << 2) >> 50);
+
+            var significand = (uint)(valueSignificand << (33 - Size));
+            return PositDecimal.Write(characters, capacity, out length, negative, significand, valueScale);
+        }
 
         public override int GetHashCode() => (int)PositBits;
 

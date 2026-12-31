@@ -8,6 +8,19 @@ namespace Lombiq.Arithmetics.Tests;
 
 internal static class PositDecimalReference
 {
+    public static string Format(uint bits, int size)
+    {
+        var value = PositEncodingReference.Decode(bits, size);
+        if (value.IsNaR) return "NaR";
+        if (value.Exponent >= 0) return (value.Coefficient << value.Exponent).ToString(CultureInfo.InvariantCulture);
+
+        // Independently clear the power-of-two denominator by multiplying both sides by 5^places.
+        var places = -value.Exponent;
+        var scaled = BigInteger.Abs(value.Coefficient) * BigInteger.Pow(5, places);
+        var digits = scaled.ToString(CultureInfo.InvariantCulture).PadLeft(places + 1, '0');
+        return (value.Coefficient.Sign < 0 ? "-" : string.Empty) + digits.Insert(digits.Length - places, ".");
+    }
+
     public static IEnumerable<string> Malformed =>
     [
         string.Empty, ".", "-", "+.", "e5", "1e", "1E+", "1e-+1", "1e1.0", "1.2.3", "1e1e1", "1e9999999999999x",

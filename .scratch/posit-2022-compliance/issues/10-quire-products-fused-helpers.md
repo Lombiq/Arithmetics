@@ -4,15 +4,15 @@
 
 **Blocked by:** 09: Complete quire unary and additive arithmetic.
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Cover E2 8/16/32 and Posit32 under sections 4.2 and 5.11; multiply inputs exactly inside the accumulator, rounding only at requested posit output.
-- [ ] Make each corrected 32-bit product/fused kernel authoritative for Posit32 and Posit32E2; public helper names and overloads may adapt to the existing surfaces but must not retain duplicate numerical algorithms.
-- [ ] Preserve NaR, overflow-to-NaR, precision checking, empty sums, exact cancellation, and explicit input-shape error contracts.
-- [ ] Prove the standard dot-product and sum capacity guarantees analytically; exercise constructed range boundaries without billions of iterations.
-- [ ] Compare independent exact results for product extrema, minPos-squared, chunked/streamed accumulation, ordering, and examples distinguishing fused from ordinary arithmetic.
-- [ ] Provide hardware entry points and static storage configuration, actual synthesis evidence, and independent simulated/device checks for every helper.
-- [ ] Update consumer fusion contracts, generation, coverage matrix, and existing Hastlayer sample regressions.
+- [x] Cover E2 8/16/32 and Posit32 under sections 4.2 and 5.11; multiply inputs exactly inside the accumulator, rounding only at requested posit output.
+- [x] Make each corrected 32-bit product/fused kernel authoritative for Posit32 and Posit32E2; public helper names and overloads may adapt to the existing surfaces but must not retain duplicate numerical algorithms.
+- [x] Preserve NaR, overflow-to-NaR, precision checking, empty sums, exact cancellation, and explicit input-shape error contracts.
+- [x] Prove the standard dot-product and sum capacity guarantees analytically; exercise constructed range boundaries without billions of iterations.
+- [x] Compare independent exact results for product extrema, minPos-squared, chunked/streamed accumulation, ordering, and examples distinguishing fused from ordinary arithmetic.
+- [x] Provide hardware entry points, static storage configuration, CPU checks and VHDL approvals for every helper. FPGA-tool evidence deferred below.
+- [x] Update consumer fusion contracts, generation, coverage matrix, and existing Hastlayer sample regressions.
 
 ## Comments
 
@@ -56,5 +56,8 @@
 - Before integrating ticket 16: SDK 10.0.405; two forced passes matched all 34 outputs. Main Debug
   analyzer rebuild and NuGet Release build: zero warnings/errors. Arithmetics 473/473, full VHDL
   109/109, NuGet Debug 1/1.
+- **After integrating ticket 16** (SDK `187cdc62`, Arithmetics `adb6d13`): both forced passes matched
+  all 34 outputs and the merged files. Both analyzer builds remained clean; Arithmetics 476/476,
+  full VHDL 111/111, NuGet Debug 1/1. The six ticket 10 approvals did not change during integration.
 - [ ] Ticket 56: synthesize each helper and precision, measure resources, simulate against independent
   expectations and run device checks. CPU and VHDL approvals are not numerical FPGA evidence.

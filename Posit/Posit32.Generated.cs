@@ -1114,6 +1114,48 @@ namespace Lombiq.Arithmetics
             return new Posit32(negative ? GetTwosComplement(bits) : bits, fromBitMask: true);
         }
 
+        public override partial string ToString() => ToString(CultureInfo.InvariantCulture);
+
+        public partial string ToString(string format, IFormatProvider formatProvider)
+        {
+            var characters = new uint[PositDecimal.Capacity];
+            var status = FormatDecimal(characters, characters.Length, out var length);
+            if (status != PositDecimal.Success) throw new OverflowException("Posit decimal output exceeds capacity.");
+            return PositDecimal.GetText(characters, length, format, formatProvider);
+        }
+
+        public partial string ToString(IFormatProvider provider) => ToString(null, provider);
+
+        /// <summary>Writes exact invariant ASCII and returns a <see cref="PositDecimal"/> status.</summary>
+        public int FormatDecimal(uint[] characters, int capacity, out int length)
+        {
+            var negative = (PositBits & SignBitMask) != 0;
+            ulong value = negative ? GetTwosComplement(PositBits) : PositBits;
+            if (value == 0 || value == NaRBitMask)
+            {
+                return PositDecimal.Write(characters, capacity, out length, negative, 0, 0);
+            }
+
+            const ulong topBit = 1UL << 63;
+            var valueAligned = value << 33;
+            var valueRegimeIsPositive = valueAligned >= topBit;
+            var valueRunProbe = valueRegimeIsPositive ? ~valueAligned : valueAligned;
+            var valueRunLength = 0;
+            while (valueRunProbe < topBit)
+            {
+                valueRunProbe <<= 1;
+                valueRunLength++;
+            }
+
+            var valueRest = valueAligned << (valueRunLength + 1);
+            var valueScale = ((valueRegimeIsPositive ? valueRunLength - 1 : -valueRunLength) << 2) +
+                (int)(valueRest >> 62);
+            var valueSignificand = (1UL << 30) | ((valueRest << 2) >> 34);
+
+            var significand = (uint)(valueSignificand << (33 - Size));
+            return PositDecimal.Write(characters, capacity, out length, negative, significand, valueScale);
+        }
+
         /// <summary>Returns 2 raised to the input, rounded once per Posit Standard (2022), sections 4.1 and 5.5.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static Posit32 Exp2(Posit32 number)
