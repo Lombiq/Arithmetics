@@ -216,6 +216,19 @@ legacy `Posit32E2` product was wrong near the extreme regimes, the hand-written 
 magnitudes too, where it could also underflow to zero. Multiplication for the E0/E1/E3/E4 extension types and the
 experimental configurable `Posit` type keeps its legacy behavior and is not certified.
 
+## Fused three-factor multiplication (2022 standard)
+
+`Posit8E2.FMM(a, b, c)` and the corresponding `Posit16E2`, `Posit32E2` and `Posit32` methods implement `fMM`
+(sections 4.1-4.3 and 5.7). The three factors have the same precision. Any NaR returns NaR, even with zero;
+otherwise a zero returns zero. The exact product rounds once, independently of argument order, with the same
+signed saturation and tie rules as `*`. For example, `FMM(maxPos, maxPos, minPos)` returns maxPos, whereas
+`(maxPos * maxPos) * minPos` returns 1. `FusedMultiplyMultiplySubtract(a, b, c, d)` is a different operation:
+the difference of two products.
+
+The shared generated kernel uses a signed scale and up to 12, 36 or 84 product bits respectively, not a quire:
+minPos cubed is below the quire's least significant bit. For Hastlayer, `PositFmmCalculator` reads raw inputs
+from 32-bit cells 0-2 and writes the raw result to cell 3. Narrow values occupy the low bits.
+
 ## Posit division (2022 standard)
 
 `Posit8E2`, `Posit16E2`, `Posit32E2` and `Posit32` divide through one template-generated algorithm (`Posit32` delegates

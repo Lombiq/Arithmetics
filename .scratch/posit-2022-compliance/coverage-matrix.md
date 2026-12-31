@@ -61,7 +61,7 @@ Evidence values: `pending` means no ticket evidence recorded; `preserved` means 
 | 5.6 | pow | `Pow` on all four surfaces | Pending | Pending | Pending |
 | 5.6 | arcTan2 | `ArcTan2` on all four surfaces | Pending | Pending | Pending |
 | 5.6 | arcTan2Pi | `ArcTan2Pi` on all four surfaces | Pending | Pending | Pending |
-| 5.7 | fMM | `FMM` on all four surfaces | Pending | Pending | Pending |
+| 4.1-4.3, 5.7 | fMM | Static `FMM(a, b, c)` on all four surfaces | One `GenerateFmmMember` source; no changes to `*`, four-argument product difference or quires | [Ticket 11](issues/11-fused-triple-product.md#comments): `PositFmmTests` vs exact signed dyadics and section 4.1 `Round`; all 16,777,216 ordered posit8 triples, wide permutations, NaR/zero, clamps, ties, low-limb sticky and seeded cases | `PositFmmCalculator`: four bounded CPU entry points checked against the oracle; Catapult VHDL approval with inlined `FMM`; synthesis, simulation, device and costs deferred to 56 |
 | 5.8 | compound | `Compound` on all four surfaces | Pending | Pending | Pending |
 | 5.8 | rootN | `RootN` on all four surfaces | Pending | Pending | Pending |
 | 3.4, 5.11, 6.2 | pToQ | Explicit `(Quire)posit` on all four surfaces | One generated E2 algorithm; `Posit32` delegates; 128/256/512-bit width retained in `Size` | Ticket 08: `PositQuireConversionTests` checks every limb against independently scaled section 3.3 values, all posit8/16 and boundary/seeded posit32 inputs, including NaR and round trips | `PositQuireConversionCalculator` CPU vectors and Catapult VHDL at each width; synthesis/simulation/device deferred to 56 |

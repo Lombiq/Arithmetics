@@ -1343,6 +1343,113 @@ namespace Lombiq.Arithmetics
 
         #region Fused operations
 
+        /// <summary>Returns the exact product of three factors rounded once (Posit Standard 2022, section 5.7).</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Posit8E2 FMM(Posit8E2 a, Posit8E2 b, Posit8E2 c)
+        {
+            var leftBits = a.PositBits;
+            var rightBits = b.PositBits;
+            var thirdBits = c.PositBits;
+            if (leftBits == NaRBitMask || rightBits == NaRBitMask || thirdBits == NaRBitMask)
+                return new Posit8E2(NaRBitMask, fromBitMask: true);
+            if (leftBits == EmptyBitMask || rightBits == EmptyBitMask || thirdBits == EmptyBitMask)
+                return new Posit8E2(EmptyBitMask, fromBitMask: true);
+
+            const uint topBit = 1U << 31;
+            var leftIsNegative = (leftBits & SignBitMask) != EmptyBitMask;
+            var rightIsNegative = (rightBits & SignBitMask) != EmptyBitMask;
+            uint left = leftIsNegative ? GetTwosComplement(leftBits) : leftBits;
+            uint right = rightIsNegative ? GetTwosComplement(rightBits) : rightBits;
+            var thirdIsNegative = (thirdBits & SignBitMask) != EmptyBitMask;
+            uint third = thirdIsNegative ? GetTwosComplement(thirdBits) : thirdBits;
+
+            var leftAligned = left << 25;
+            var leftRegimeIsPositive = leftAligned >= topBit;
+            var leftRunProbe = leftRegimeIsPositive ? ~leftAligned : leftAligned;
+            var leftRunLength = 0;
+            while (leftRunProbe < topBit)
+            {
+                leftRunProbe <<= 1;
+                leftRunLength++;
+            }
+
+            var leftRest = leftAligned << (leftRunLength + 1);
+            var leftScale = ((leftRegimeIsPositive ? leftRunLength - 1 : -leftRunLength) << 2) +
+                (int)(leftRest >> 30);
+            var leftSignificand = (1U << 6) | ((leftRest << 2) >> 26);
+
+            var rightAligned = right << 25;
+            var rightRegimeIsPositive = rightAligned >= topBit;
+            var rightRunProbe = rightRegimeIsPositive ? ~rightAligned : rightAligned;
+            var rightRunLength = 0;
+            while (rightRunProbe < topBit)
+            {
+                rightRunProbe <<= 1;
+                rightRunLength++;
+            }
+
+            var rightRest = rightAligned << (rightRunLength + 1);
+            var rightScale = ((rightRegimeIsPositive ? rightRunLength - 1 : -rightRunLength) << 2) +
+                (int)(rightRest >> 30);
+            var rightSignificand = (1U << 6) | ((rightRest << 2) >> 26);
+
+            var thirdAligned = third << 25;
+            var thirdRegimeIsPositive = thirdAligned >= topBit;
+            var thirdRunProbe = thirdRegimeIsPositive ? ~thirdAligned : thirdAligned;
+            var thirdRunLength = 0;
+            while (thirdRunProbe < topBit)
+            {
+                thirdRunProbe <<= 1;
+                thirdRunLength++;
+            }
+
+            var thirdRest = thirdAligned << (thirdRunLength + 1);
+            var thirdScale = ((thirdRegimeIsPositive ? thirdRunLength - 1 : -thirdRunLength) << 2) +
+                (int)(thirdRest >> 30);
+            var thirdSignificand = (1U << 6) | ((thirdRest << 2) >> 26);
+
+            // E2 has at most Size - 5 fraction bits, so each decoded significand ends in three zeros.
+            var pair = (leftSignificand >> 3) * (rightSignificand >> 3);
+            var factor = thirdSignificand >> 3;
+            var product = pair * factor;
+
+            // Three normalized factors give [1, 8), so the leading bit advances by 0, 1 or 2.
+            var carry = (int)(product >> 10);
+            if (carry > 2) carry = 2;
+            var scale = leftScale + rightScale + thirdScale + carry;
+            var significand = product << (22 - carry);
+
+            uint magnitude;
+            if (scale >= 24)
+            {
+                magnitude = SignBitMask - 1;
+            }
+            else if (scale < -24)
+            {
+                magnitude = 1;
+            }
+            else
+            {
+                // The entire product fits even after the regime shift.
+                var regimeK = scale >> 2;
+                var regime = regimeK >= 0 ? ~(uint.MaxValue >> (regimeK + 1)) : topBit >> -regimeK;
+                var regimeLength = regimeK >= 0 ? regimeK + 2 : 1 - regimeK;
+                var exponentAndFraction = ((uint)(scale & 3) << 30) |
+                    (((significand) & (topBit - 1)) >> 1);
+                var encoding = regime | (exponentAndFraction >> regimeLength);
+                magnitude = encoding >> 25;
+                if ((encoding & (1U << 24)) != 0 &&
+                    ((encoding & ((1U << 24) - 1)) != 0 || (magnitude & 1) != 0))
+                {
+                    magnitude++;
+                }
+            }
+
+            var resultBits = (byte)magnitude;
+            if ((leftIsNegative != rightIsNegative) != thirdIsNegative) resultBits = GetTwosComplement(resultBits);
+            return new Posit8E2(resultBits, fromBitMask: true);
+        }
+
         public static Posit8E2 FusedSum(Posit8E2[] posits)
         {
             var resultQuire = new Quire((ushort)QuireSize);
