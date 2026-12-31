@@ -138,6 +138,14 @@ namespace Lombiq.Arithmetics.Tests
         }
 
         [Fact]
+        public void IeeeConversionsMatchExactValues() =>
+            PositIeeeTests.Verify(
+                8,
+                (h, s, d) => (new Posit8E2(h).PositBits, new Posit8E2(s).PositBits, new Posit8E2(d).PositBits),
+                bits => new Posit8E2((byte)bits, fromBitMask: true),
+                value => ((System.Half)value, (float)value, (double)value));
+
+        [Fact]
         public void IntegerConversionsMatchExactValues() =>
             PositIntegerTests.Verify(8, bits =>
             [
@@ -169,6 +177,8 @@ namespace Lombiq.Arithmetics.Tests
         [Fact]
         public void Posit8E2_FloatConversionIsCorrect()
         {
+            Xunit.Assert.True(new Posit8E2(float.NegativeInfinity).IsNaR());
+            Xunit.Assert.True(new Posit8E2(-0.0F).IsZero());
             Assert.AreEqual(new Posit8E2((float)0.0).PositBits, 0);
             
             Assert.AreEqual((float)new Posit8E2((float)1.0), 1);
@@ -189,6 +199,8 @@ namespace Lombiq.Arithmetics.Tests
         [Fact]
         public void Posit8E2_DoubleConversionIsCorrect()
         {
+            Xunit.Assert.True(new Posit8E2(double.NaN).IsNaR());
+            Xunit.Assert.True(new Posit8E2(-0.0).IsZero());
             Assert.AreEqual((double)new Posit8E2(0.0).PositBits, 0);
             
             Assert.AreEqual(new Posit8E2(double.Epsilon), new Posit8E2(Posit8E2.MinPositiveValueBitMask, true));

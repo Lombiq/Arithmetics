@@ -5,10 +5,6 @@ using System.Runtime.CompilerServices;
 
 namespace Lombiq.Arithmetics;
 
-[SuppressMessage(
-    "Major Bug",
-    "S1244:Floating point numbers should not be tested for equality",
-    Justification = "Only test zero, should be exactly zero.")]
 public readonly partial struct Posit32 : IComparable, IConvertible, IFormattable, IEquatable<Posit32>, IComparable<Posit32>
 {
     public uint PositBits { get; }
@@ -72,113 +68,9 @@ public readonly partial struct Posit32 : IComparable, IConvertible, IFormattable
 
     public Posit32(int value) => PositBits = FromIntegerBits((uint)value, 1UL << 31, signed: true);
 
-    public Posit32(float floatBits)
-    {
-        PositBits = NaNBitMask;
-        if (float.IsInfinity(floatBits) || float.IsNaN(floatBits))
-        {
-            return;
-        }
+    public Posit32(float floatBits) => this = FromSingleBits(BitConverter.SingleToUInt32Bits(floatBits));
 
-        if (floatBits == 0)
-        {
-            PositBits = 0;
-            return;
-        }
-
-        uint uintRepresentation;
-        unsafe
-        {
-            uint* floatPointer = (uint*)&floatBits;
-            uintRepresentation = *floatPointer;
-        }
-
-        var signBit = (uintRepresentation & SignBitMask) != 0;
-        int scaleFactor = (int)((uintRepresentation << 1) >> 24) - 127;
-        var fractionBits = uintRepresentation & Float32FractionMask;
-
-        // Adding the hidden bit if it is one.
-        if (scaleFactor != -127) fractionBits += Float32HiddenBitMask;
-        else scaleFactor += 1;
-
-        var regimeKValue = scaleFactor / (1 << MaximumExponentSize);
-        if (scaleFactor < 0) regimeKValue--;
-
-        var exponentValue = (uint)(scaleFactor - (regimeKValue * (1 << MaximumExponentSize)));
-        if (exponentValue == 1 << MaximumExponentSize)
-        {
-            regimeKValue += 1;
-            exponentValue = 0;
-        }
-
-        if (regimeKValue < -(Size - 2))
-        {
-            regimeKValue = -(Size - 2);
-            exponentValue = 0;
-        }
-
-        if (regimeKValue > (Size - 2))
-        {
-            regimeKValue = Size - 2;
-            exponentValue = 0;
-        }
-
-        PositBits = AssemblePositBitsWithRounding(signBit, regimeKValue, exponentValue, fractionBits);
-    }
-
-    public Posit32(double doubleBits)
-    {
-        PositBits = NaNBitMask;
-        if (double.IsInfinity(doubleBits) || double.IsNaN(doubleBits))
-        {
-            return;
-        }
-
-        if (doubleBits == 0)
-        {
-            PositBits = 0;
-            return;
-        }
-
-        ulong ulongRepresentation;
-        unsafe
-        {
-            ulong* doublePointer = (ulong*)&doubleBits;
-            ulongRepresentation = *doublePointer;
-        }
-
-        var signBit = (ulongRepresentation & ((ulong)SignBitMask << 32)) != 0;
-        int scaleFactor = (int)((ulongRepresentation << 1) >> 53) - 1_023;
-        uint fractionBits = (uint)((ulongRepresentation & Double64FractionMask) >> 21);
-
-        // Adding the hidden bit if it is one.
-        if (scaleFactor != -1_023) fractionBits += (uint)(Double64HiddenBitMask >> 21);
-        else scaleFactor += 1;
-
-        var regimeKValue = scaleFactor / (1 << MaximumExponentSize);
-        if (scaleFactor < 0) regimeKValue--;
-
-        var exponentValue = (uint)(scaleFactor - (regimeKValue * (1 << MaximumExponentSize)));
-        if (exponentValue == 1 << MaximumExponentSize)
-        {
-            regimeKValue += 1;
-            exponentValue = 0;
-        }
-
-        if (regimeKValue < -(Size - 2))
-        {
-            regimeKValue = -(Size - 2);
-            exponentValue = 0;
-        }
-
-        if (regimeKValue > (Size - 2))
-        {
-            regimeKValue = Size - 2;
-            exponentValue = 0;
-        }
-
-        PositBits = AssemblePositBitsWithRounding(signBit, regimeKValue, exponentValue, fractionBits);
-    }
+    public Posit32(double doubleBits) => this = FromDoubleBits(BitConverter.DoubleToUInt64Bits(doubleBits));
 
     #endregion Posit constructors
 
@@ -637,72 +529,9 @@ public readonly partial struct Posit32 : IComparable, IConvertible, IFormattable
 
     public static explicit operator int(Posit32 x) => (int)ToIntegerBits(x.PositBits, 1UL << 31, signed: true);
 
-    public static explicit operator float(Posit32 x)
-    {
-        if (x.IsNaN()) return float.NaN;
-        if (x.IsZero()) return 0F;
+    public static explicit operator float(Posit32 x) => BitConverter.UInt32BitsToSingle(x.ToSingleBits());
 
-        var floatBits = x.IsPositive() ? EmptyBitMask : SignBitMask;
-        float floatRepresentation;
-        var scaleFactor = (x.GetRegimeKValue() * (1 << MaximumExponentSize)) + x.GetExponentValue();
-
-        if (scaleFactor > 127) return x.IsPositive() ? float.MaxValue : float.MinValue;
-        if (scaleFactor < -127) return x.IsPositive() ? float.Epsilon : -float.Epsilon;
-
-        var fraction = x.Fraction();
-
-        if (scaleFactor == -127)
-        {
-            fraction >>= 1;
-            fraction += Float32HiddenBitMask >> 1;
-        }
-
-        floatBits += (uint)((scaleFactor + 127) << 23);
-
-        if (x.FractionSize() <= 23)
-        {
-            fraction <<= (int)(23 - x.FractionSize());
-        }
-        else
-        {
-            fraction >>= (int)-(23 - x.FractionSize());
-        }
-
-        floatBits += (fraction << (32 - GetMostSignificantOnePosition(fraction) - 1)) >> (32 - GetMostSignificantOnePosition(fraction) - 1);
-
-        unsafe
-        {
-            float* floatPointer = (float*)&floatBits;
-            floatRepresentation = *floatPointer;
-        }
-
-        return floatRepresentation;
-    }
-
-    public static explicit operator double(Posit32 x)
-    {
-        if (x.IsNaN()) return double.NaN;
-        if (x.IsZero()) return 0D;
-
-        ulong doubleBits = x.IsPositive() ? EmptyBitMask : ((ulong)SignBitMask) << 32;
-        double doubleRepresentation;
-        var scaleFactor = (x.GetRegimeKValue() * (1 << MaximumExponentSize)) + x.GetExponentValue();
-
-        var fraction = (ulong)x.Fraction();
-
-        doubleBits += (ulong)((scaleFactor + 1_023) << 52);
-
-        fraction <<= (int)(52 - x.FractionSize());
-        doubleBits += (fraction << (64 - GetMostSignificantOnePosition(fraction) - 1)) >> (64 - GetMostSignificantOnePosition(fraction) - 1);
-
-        unsafe
-        {
-            double* doublePointer = (double*)&doubleBits;
-            doubleRepresentation = *doublePointer;
-        }
-
-        return doubleRepresentation;
-    }
+    public static explicit operator double(Posit32 x) => BitConverter.UInt64BitsToDouble(x.ToDoubleBits());
 
     /// <summary>Converts exactly to the matching 512-bit quire, preserving zero and NaR.</summary>
     public static explicit operator Quire(Posit32 x) => ToQuire(x.PositBits);

@@ -39,12 +39,13 @@
   In the existing fused sample the backend omits the throw; all three quire construction paths have fixed width
   512. The changed Catapult and two Xilinx fused approvals replace both conversion paths and remove obsolete
   helper machines; the only remaining left shift is the NaR mask (511), equality uses eight limbs and addition
-  still uses `8 << 6` bits. Inlining removes the Posit32 adapter's `ToQuire` call when enabled. The 11 common
-  non-conversion posit and sample processes per snapshot are unchanged modulo bijective local-ID substitutions.
-- With tickets 31 and 15 integrated, two forced generation passes produced identical hashes for all 34 outputs.
-  SDK 10.0.405: main Debug analyzer rebuild and NuGet Release build each had zero warnings and errors.
-  Passed: Arithmetics 437/437, transformer 5/5, full VHDL suite 86/86 and NuGet Debug 1/1. Neither merge
-  required changing any approved VHDL.
+  still uses `8 << 6` bits. Inlining removes the Posit32 adapter's `ToQuire` call when enabled. Of the 11 common
+  non-conversion posit and sample processes per snapshot, five are identical and six differ only by bijective
+  local-ID substitutions.
+- With tickets 31, 15, 14 and 18 integrated, two forced generation passes produced identical hashes for all 34
+  outputs. SDK 10.0.405: main Debug analyzer rebuild and NuGet Release build each had zero warnings and errors.
+  Passed: Arithmetics 449/449, transformer 5/5, full VHDL suite 90/90 and NuGet Debug 1/1. The only approval
+  differences from the integrated base are the three new conversion samples and the three fused samples above.
 - [ ] Ticket 56: vendor synthesis and resource costs, simulation against independent vectors, device execution
   and hardware-dependent `Hast.DynamicTests` remain deferred. CPU kernel tests and VHDL generation are not
   numerical hardware evidence.

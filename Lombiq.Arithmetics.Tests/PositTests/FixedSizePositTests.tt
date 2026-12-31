@@ -182,6 +182,14 @@ namespace Lombiq.Arithmetics.Tests
 
 <# if (MaximumExponentSize == 2) { #>
         [Fact]
+        public void IeeeConversionsMatchExactValues() =>
+            PositIeeeTests.Verify(
+                <#= positSizes[i] #>,
+                (h, s, d) => (new <#= structName #>(h).PositBits, new <#= structName #>(s).PositBits, new <#= structName #>(d).PositBits),
+                bits => new <#= structName #>((<#= underLyingStructureName[i] #>)bits, fromBitMask: true),
+                value => ((System.Half)value, (float)value, (double)value));
+
+        [Fact]
         public void IntegerConversionsMatchExactValues() =>
             PositIntegerTests.Verify(<#= positSizes[i] #>, bits =>
             [
@@ -221,6 +229,8 @@ namespace Lombiq.Arithmetics.Tests
         [Fact]
         public void <#= structName#>_FloatConversionIsCorrect()
         {
+            Xunit.Assert.True(new <#= structName #>(float.NegativeInfinity).IsNaR());
+            Xunit.Assert.True(new <#= structName #>(-0.0F).IsZero());
             Assert.AreEqual(new <#= structName#>((float)0.0).PositBits, 0);
             
             Assert.AreEqual((float)new <#= structName#>((float)1.0), 1);
@@ -244,6 +254,8 @@ namespace Lombiq.Arithmetics.Tests
         [Fact]
         public void <#= structName#>_DoubleConversionIsCorrect()
         {
+            Xunit.Assert.True(new <#= structName #>(double.NaN).IsNaR());
+            Xunit.Assert.True(new <#= structName #>(-0.0).IsZero());
             Assert.AreEqual((double)new <#= structName#>(0.0).PositBits, 0);
             
             Assert.AreEqual(new <#= structName#>(double.Epsilon), new <#= structName#>(<#= structName#>.MinPositiveValueBitMask, true));

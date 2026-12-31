@@ -545,6 +545,8 @@ public class Posit32Tests
         Assert.AreEqual(posit3.ToString("0.############", CultureInfo.InvariantCulture), "125.125450134277");
 
         var posit4 = new Posit32(0.999);
-        Assert.AreEqual(posit4.ToString("0.###############", CultureInfo.InvariantCulture), "0.998999997973442");
+        // The nearest posit is 268167021 / 2^28; discarding the low binary64 bits gave its predecessor.
+        Assert.AreEqual(posit4.PositBits, 0x3FFBE76DU);
+        Assert.AreEqual(posit4.ToString("0.###############", CultureInfo.InvariantCulture), "0.999000001698732");
     }
 }

@@ -132,6 +132,27 @@ The SDK's `PositIntegerConversionCalculator` uses 21 32-bit cells per call. Cell
 64 bits, signed then unsigned at each width. Cells 11-20 return integers in that order (zero-extended raw bits,
 low word first). The same generated kernels serve both 32-bit posit types.
 
+## Posit IEEE binary conversions (2022 standard)
+
+`Posit8E2`, `Posit16E2`, `Posit32E2` and `Posit32` accept `Half`, `float` and `double` constructors and
+convert back by explicit cast. `IConvertible.ToSingle` and `ToDouble` use those casts. Each conversion rounds
+directly to its destination, without passing through a narrower floating-point type.
+
+- Both IEEE zeros become posit zero. Every infinity and NaN becomes NaR. Other inputs, including subnormals,
+  round per section 4.1: nonzero magnitudes clamp to minPos or maxPos outside the range; inside, the appended-one
+  encoding decides rounding with ties to even. This corrects lost low bits, e.g. `new Posit32(0.999)` is `0x3FFBE76D`.
+- Posit zero becomes positive zero; NaR becomes a quiet NaN. Finite outputs use round-to-nearest, ties-to-even,
+  the normal .NET and hardware mode and the only mode exposed. All finite values fit exactly in `double`.
+  `float` can round the significand; `Half` can also produce subnormals, signed zero or signed infinity.
+  In particular, raw posit32 `0xFFFFFFFF` converts to exactly -2^-120 in `float` and `double`.
+
+For hardware use `FromHalfBits`/`ToHalfBits` (`ushort`), `FromSingleBits`/`ToSingleBits` (`uint`) and
+`FromDoubleBits`/`ToDoubleBits` (`ulong`). These use the same integer kernels as the typed APIs.
+The SDK's `PositIeeeConversionCalculator` takes ten 32-bit cells: cells 0-1 hold the IEEE input (low word first),
+cell 2 an independent posit encoding. Cells 3-5 return posits for the low 16, 32 and 64 input bits respectively.
+Cells 6-9 return binary16, binary32 and binary64 (low word first). Narrow results are zero-extended.
+Non-E2 extensions retain their legacy conversions.
+
 ## Posit unary operations (2022 standard)
 
 Fixed-size E0-E4 types and `Posit32` expose `Negate`, `Abs`, posit-valued `Sign`, `NearestInt`, `Ceiling`, `Floor`,
@@ -254,13 +275,17 @@ Before a step the root is below `2^(n - 4)`, so even the quadrupled remainder is
 step uses `N <= 2^n`). The scaled root and trial fit the same bound. As for `Sqrt`, the regime scan takes at
 most n - 1 shifts and the 5/13/29 steps use 32/32/64-bit words.
 
-## Posit8 binary exponential (2022 standard)
+## Binary exponential (2022 standard)
 
-`Posit8E2.Exp2(x)` returns 2 raised to x, rounded once under sections 4.1 and 5.5. NaR propagates, zero gives one,
-inputs at or below -24 give minPos, and inputs at or above 24 give maxPos. Software and Hastlayer use the same
-packed lookup table. Independent tests certify every entry using exact integer powers or outward-rounded dyadic
-square-root bounds. See the [certificate and table provenance](.scratch/posit-2022-compliance/issues/17-certified-exp2-posit8.md#comments).
-This API currently covers only `Posit8E2`.
+`Exp2(x)` on `Posit8E2`, `Posit16E2`, `Posit32E2` and `Posit32` returns 2 raised to x, rounded once under
+sections 4.1 and 5.5. NaR propagates and zero gives one. At or below -24, -56 or -120 respectively the result is
+minPos; at or above the corresponding positive limit it is maxPos. Integral powers can tie at truncated exponents.
+
+Software and Hastlayer use the same [certified byte table](.scratch/posit-2022-compliance/issues/17-certified-exp2-posit8.md#comments)
+or, at 16 and 32 bits, a separate integral scale and at most 49 fixed-point root products. The
+[wide-format certificate](.scratch/posit-2022-compliance/issues/18-certified-exp2-wide-formats.md#comments)
+checks the rounding bits over the entire reduced domain. This guarantee is specific to `Exp2`, not a license to
+compose rounded results for functions such as `Exp2Minus1`.
 
 ## Decimal input (2022 standard)
 

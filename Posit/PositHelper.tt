@@ -85,5 +85,83 @@ namespace Lombiq.Arithmetics
     }
 #>
 
+        // Top-aligned fractional exponent, at most 49 bits. The leading 29 result bits (including the hidden
+        // bit) are exact for the wide E2 domains; see ticket 18 for the finite certificate.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ulong Exp2Fraction(ulong fraction)
+        {
+            const ulong one = 1UL << 63;
+            var product = one;
+            var bit = 1;
+            while (fraction != 0)
+            {
+                if (fraction >= one)
+                {
+                    // floor(2^63 * 2^(2^-bit)). Use ranges rather than a switch for Hastlayer.
+                    ulong root;
+                    if (bit < 9)
+                    {
+                        if (bit < 2) root = 0xB504F333F9DE6484UL;
+                        else if (bit < 3) root = 0x9837F0518DB8A96FUL;
+                        else if (bit < 4) root = 0x8B95C1E3EA8BD6E6UL;
+                        else if (bit < 5) root = 0x85AAC367CC487B14UL;
+                        else if (bit < 6) root = 0x82CD8698AC2BA1D7UL;
+                        else if (bit < 7) root = 0x8164D1F3BC030773UL;
+                        else if (bit < 8) root = 0x80B1ED4FD999AB6CUL;
+                        else root = 0x8058D7D2D5E5F6B0UL;
+                    }
+                    else if (bit < 17)
+                    {
+                        if (bit < 10) root = 0x802C6436D0E04F50UL;
+                        else if (bit < 11) root = 0x8016302F17467628UL;
+                        else if (bit < 12) root = 0x800B179C82028FD0UL;
+                        else if (bit < 13) root = 0x80058BAF7FEE3B5DUL;
+                        else if (bit < 14) root = 0x8002C5D00FDCFCB6UL;
+                        else if (bit < 15) root = 0x800162E61BED4A48UL;
+                        else if (bit < 16) root = 0x8000B17292F702A3UL;
+                        else root = 0x800058B92ABBAE02UL;
+                    }
+                    else if (bit < 25)
+                    {
+                        if (bit < 18) root = 0x80002C5C8DADE4D7UL;
+                        else if (bit < 19) root = 0x8000162E44EAF636UL;
+                        else if (bit < 20) root = 0x80000B1721FA7C18UL;
+                        else if (bit < 21) root = 0x8000058B90DE7E4CUL;
+                        else if (bit < 22) root = 0x800002C5C8678F36UL;
+                        else if (bit < 23) root = 0x80000162E431DB9FUL;
+                        else if (bit < 24) root = 0x800000B1721872D0UL;
+                        else root = 0x80000058B90C1AA8UL;
+                    }
+                    else if (bit < 33)
+                    {
+                        if (bit < 26) root = 0x8000002C5C8605A4UL;
+                        else if (bit < 27) root = 0x800000162E4300E6UL;
+                        else if (bit < 28) root = 0x8000000B17217FF8UL;
+                        else if (bit < 29) root = 0x800000058B90BFDDUL;
+                        else if (bit < 30) root = 0x80000002C5C85FE6UL;
+                        else if (bit < 31) root = 0x8000000162E42FF1UL;
+                        else if (bit < 32) root = 0x80000000B17217F8UL;
+                        else root = 0x8000000058B90BFCUL;
+                    }
+                    else root = one | (0x2C5C85FDUL >> (bit - 33));
+
+                    // floor(product * root / 2^63) using four 32-by-32 products. Carry all middle bits
+                    // before shifting; truncating the cross terms separately would lose the certificate.
+                    var high = product >> 32;
+                    var low = product & uint.MaxValue;
+                    var rootHigh = root >> 32;
+                    var rootLow = root & uint.MaxValue;
+                    var cross1 = high * rootLow;
+                    var cross2 = low * rootHigh;
+                    var middle = ((low * rootLow) >> 32) + (cross1 & uint.MaxValue) + (cross2 & uint.MaxValue);
+                    product = (((high * rootHigh) + (cross1 >> 32) + (cross2 >> 32)) << 1) + (middle >> 31);
+                }
+
+                fraction <<= 1;
+                bit++;
+            }
+
+            return product;
+        }
     }
 }
