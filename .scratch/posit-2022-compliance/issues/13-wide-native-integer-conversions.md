@@ -50,3 +50,7 @@
 - **Verification:** SDK 10.0.405, 34/34 outputs identical across two forced T4 passes. Arithmetics x64
   449/449, integer conversion tests on x86 .NET 10.0.16 4/4, full VHDL 91/91, NuGet Debug 1/1. SDK Debug
   rebuild and NuGet Release build passed with analyzers enabled and zero warnings.
+- **After integrating ticket 11:** Both forced passes again matched all 34 outputs. All four one-limb
+  kernel pairs matched the pre-ticket sources. Only the wide integer approval was added relative to ticket 11;
+  the FMM approval was unchanged. Arithmetics 456/456, x86 conversions 4/4, VHDL 95/95, NuGet Debug 1/1;
+  both analyzer builds passed with zero warnings.
