@@ -43,5 +43,9 @@
   10 are identical and four differ only by bijective local renames.
 - SDK 10.0.405: two forced generations matched for all 34 outputs. Main Debug analyzer rebuild and
   NuGet Release build: zero warnings/errors. Arithmetics 454/454, full VHDL 96/96, NuGet Debug 1/1.
+- **After integrating tickets 11 and 13:** Both forced passes again matched all 34 outputs. Arithmetics
+  461/461, full VHDL 101/101, NuGet Debug 1/1; both analyzer builds passed with zero warnings. The three
+  quire arithmetic and three fused approvals are byte-identical to SDK `9d644cc9`. No other approvals
+  changed relative to SDK `c239a288`.
 - [ ] Ticket 56: synthesize all six operations, measure resources, simulate and compare generated hardware
   with independent expectations, and run device checks. CPU and VHDL approvals are not numerical FPGA evidence.
