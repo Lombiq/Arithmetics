@@ -489,6 +489,75 @@ namespace Lombiq.Arithmetics
             return leftIsNegative != rightIsNegative ? GetTwosComplement(resultBits) : resultBits;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static partial Posit32 Sqrt(Posit32 number)
+        {
+            if ((number.PositBits & SignBitMask) != EmptyBitMask) return new Posit32(NaRBitMask, fromBitMask: true);
+            if (number.PositBits == EmptyBitMask) return number;
+
+            const ulong topBit = 1UL << 63;
+            ulong input = number.PositBits;
+            var inputAligned = input << 33;
+            var inputRegimeIsPositive = inputAligned >= topBit;
+            var inputRunProbe = inputRegimeIsPositive ? ~inputAligned : inputAligned;
+            var inputRunLength = 0;
+            while (inputRunProbe < topBit)
+            {
+                inputRunProbe <<= 1;
+                inputRunLength++;
+            }
+
+            var inputRest = inputAligned << (inputRunLength + 1);
+            var inputScale = ((inputRegimeIsPositive ? inputRunLength - 1 : -inputRunLength) << 2) +
+                (int)(inputRest >> 62);
+            var inputSignificand = (1UL << 30) | ((inputRest << 2) >> 34);
+
+            // Absorb the odd scale bit into the significand, placing its binary point after the top pair.
+            var scale = inputScale >> 1;
+            var pairs = inputSignificand << (32 + (inputScale & 1));
+            ulong root = 0;
+            ulong remainder = 0;
+            for (var i = 0; i < 29; i++)
+            {
+                // Each pair quadruples the prefix. After doubling its root, the next square costs 2 * root + 1.
+                remainder = (remainder << 2) | (pairs >> 62);
+                pairs <<= 2;
+                root <<= 1;
+                var trial = (root << 1) + 1;
+                if (remainder >= trial)
+                {
+                    remainder -= trial;
+                    root++;
+                }
+            }
+
+            ulong magnitude;
+            if (scale >= 120)
+            {
+                magnitude = SignBitMask - 1;
+            }
+            else
+            {
+                // The root includes the hidden bit, up to Size - 5 fraction bits and the U1 bit (section 4.1).
+                // All input bits were consumed, so a nonzero remainder puts the exact root above this prefix.
+                var regimeK = scale >> 2;
+                var regime = regimeK >= 0 ? ~(ulong.MaxValue >> (regimeK + 1)) : topBit >> -regimeK;
+                var regimeLength = regimeK >= 0 ? regimeK + 2 : 1 - regimeK;
+                var exponentAndFraction = ((ulong)(scale & 3) << 62) |
+                    (((root << 35) & (topBit - 1)) >> 1);
+                var encoding = regime | (exponentAndFraction >> regimeLength);
+                magnitude = encoding >> 33;
+                if ((encoding & (1UL << 32)) != 0 &&
+                    (remainder != 0 || (encoding & ((1UL << 32) - 1)) != 0 ||
+                    (magnitude & 1) != 0))
+                {
+                    magnitude++;
+                }
+            }
+
+            return new Posit32((uint)magnitude, fromBitMask: true);
+        }
+
         public Posit32(sbyte value) =>
             PositBits = FromIntegerBits((byte)value, 1UL << 7, signed: true);
 
